@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.19-20261127-2030';
+const APP_BUILD_VERSION = 'V12.25-20261129-1003';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -287,7 +287,7 @@ async function _checkForNewBuild() {
     if (data?.build && data.build !== APP_BUILD_VERSION) {
       console.warn('Yeni sürüm bulundu: ' + data.build + ' (bu sekme: ' + APP_BUILD_VERSION + ') — sayfa yenileniyor.');
       try { showToast('🔄 Yeni sürüm mevcut, sayfa birazdan otomatik yenilenecek…', 'warning'); } catch (_) { /* yoksay */ }
-      setTimeout(() => location.reload(), 2500);
+      setTimeout(() => (window.__guvenliYenile || (() => location.reload()))(), 2500);
     }
   } catch (e) { /* ağ hatası — sessiz geç, bir sonraki kontrolde tekrar denenecek */ }
   finally { _buildCheckInFlight = false; }
@@ -1375,7 +1375,8 @@ function tahsilatTemiz(l) {
 }
 // Müşteriye gösterilecek tek satır: 'Nakit · Ön ödeme', 'EFT (VakıfBank)', 'Teslimde nakit'
 // V12.19: Satış Yöntemi — "Kart / POS / Tutar / Taksit" (örn. Bankkart / Vestel / 36.750 ₺ / 7 Taksit)
-const kartMetni = sel => [String(sel.kart || sel.label || '').trim(), String(sel.zincir || '').trim(), fmt(Number(sel.kartTutar) > 0 ? sel.kartTutar : sel.tahsilat), Number(sel.taksit) > 1 ? sel.taksit + ' Taksit' : 'Tek Çekim'].filter(Boolean).join(' / ');
+const kartMetni = sel => [sel.krediDestek != null ? String(sel.label || '').trim() : String(sel.kart || sel.label || '').trim(), sel.krediDestek != null ? '' : String(sel.zincir || '').trim(), fmt(Number(sel.kartTutar) > 0 ? sel.kartTutar : sel.tahsilat),
+  (() => { const pl = String(sel.krediPlan || '').match(/^(\d+)E(\d+)T$/); return pl ? pl[1] + ' Ay Ertele · ' + pl[2] + ' Taksit' : (Number(sel.taksit) > 1 ? sel.taksit + ' Taksit' : 'Tek Çekim'); })()].filter(Boolean).join(' / ');
 const pesinMetin = sel => !(sel && Number(sel.pesin) > 0) ? '' : (tahsilatTemiz(sel.tahsilatlar).length ? tahsilatTemiz(sel.tahsilatlar).map(r => tahsilatEtiket(r) + ' ' + fmt(r.tutar)).join(' + ') : pesinEtiket(sel.pesinSekli) + ' ' + fmt(sel.pesin)) + ' + ';
 const tahsilatEtiket = r => (r.tip === 'Teslimde' ? 'Teslimde nakit' : r.tip === 'EFT' ? 'EFT' + (r.banka && r.banka.ad ? ' (' + r.banka.ad + ')' : '') : 'Nakit') + (r.gerekce ? ' · ' + r.gerekce : '');
 // V11.88: PDF / sözleşme — tahsilat satırları (Nakit · EFT · Teslimde) tablo satırı olarak; satırlar yoksa '' (eski tek 'Peşin' satırı kullanılır)
@@ -2383,6 +2384,56 @@ function clearMainSearch() {
 
 const _araMetni = new WeakMap();   // ürün satırı → normalize arama metni
 const _anahtarOnbellek = new Map(); // sütun imzası → {urunKey,descKey,...}
+// ═══ V12.23: KAMPANYA ROZET ŞERİDİ (ürün listesi) ═══
+// Uzun kampanya metni yerine renkli rozetler: 🔒 kilitli (sarı) · ⎇ birleşen (mavi) · ❖ proje/kredi (yeşil/mor) · diğer gri. İlk 3 görünür, kalanı "+N". Rozete basınca tüm kampanyalar + liste filtresi.
+function _campRozetAyir(desc) {
+  const out = [], re = /\s*([^\[\]]*?)\s*\[(\d{1,2}\.\d{1,2}\.\d{2,4})\]([^\s\[]*)/g;
+  let m, son = 0;
+  while ((m = re.exec(desc)) !== null) {
+    const metin = m[1].trim(); son = re.lastIndex;
+    if (!metin) continue;
+    const ad = (metin.match(/^\S+/) || [''])[0], kalan = metin.slice(ad.length);
+    const kredi = /%\d/.test(ad), tutar = (kalan.match(/[-+]?\d[\d.,]*[kK]?/) || [''])[0], kosul = (kalan.match(/\(([^)]*)\)/) || ['', ''])[1];
+    const isr = m[3] || '';
+    const tur = isr.includes('🔒') ? 'k' : kredi ? 'kr' : isr.includes('❖') ? 'g' : isr.includes('⎇') ? 's' : isr.includes('✦') ? 'b' : isr.includes('⌗') ? 'n' : 'x';
+    if (tur === 'b') out.push({ ad: metin.length > 26 ? metin.slice(0, 25) + '…' : metin, tam: metin, tutar: '', kosul: metin.length > 26 ? metin : '', tarih: m[2], tur, isr });
+    else out.push({ ad: kredi ? ad.replace(/%.*$/, '') : ad, tam: metin, tutar: kredi ? '' : tutar.replace(/^-/, '−'), kosul, tarih: m[2], tur, isr });
+  }
+  return { list: out, artik: desc.slice(son).trim() };
+}
+function _campRozetHtml(desc) {
+  try {
+    const { list, artik } = _campRozetAyir(String(desc));
+    if (!list.length) return '<span class="product-desc">' + desc + '</span>';
+    const oncelik = { k: 0, kr: 1, g: 2, s: 3, n: 4, b: 5, x: 6 }, sirali = list.slice().sort((a, b) => oncelik[a.tur] - oncelik[b.tur]);
+    const veri = encodeURIComponent(JSON.stringify(sirali));
+    const chip = r => '<span class="cz-chip cz-' + r.tur + '">' + ({ k: '🔒 ', kr: '🏦 ', s: '⎇ ', n: '⌗ ', b: '✦ ' }[r.tur] || '') + _esc(r.ad) + (r.tutar ? ' <i>' + _esc(r.tutar) + '</i>' : '') + '</span>';
+    const gor = sirali.slice(0, 3).map(chip).join(''), kalan = sirali.length - 3;
+    return '<span class="cz-satir" data-cz="' + veri + '">' + gor + (kalan > 0 ? '<span class="cz-chip cz-x">+' + kalan + '</span>' : '') + '</span>' + (artik ? '<span class="product-desc">' + _esc(artik) + '</span>' : '');
+  } catch (_e) { return '<span class="product-desc">' + desc + '</span>'; }
+}
+function _czKapat() { const p = document.getElementById('cz-pop'); if (p) p.remove(); }
+document.addEventListener('click', function (e) {
+  const satir = e.target.closest && e.target.closest('.cz-satir');
+  if (!satir) { if (!(e.target.closest && e.target.closest('#cz-pop'))) _czKapat(); return; }
+  e.stopPropagation(); _czKapat();
+  let list = []; try { list = JSON.parse(decodeURIComponent(satir.dataset.cz)); } catch (_e) { return; }
+  const ad = (e.target.closest('.cz-chip') && e.target.closest('.cz-chip').textContent) || '';
+  const p = document.createElement('div'); p.id = 'cz-pop';
+  const tn = { k: '🔒 Kendine özgü kampanya', kr: '🏦 Banka destekli plan', g: '❖ Proje fiyatı (sabit fiyat)', s: '⎇ Birleşebilen kampanya', n: '⌗ Koşul yoksa tüm kampanyalarla birleşebilir', b: '✦ Bilgilendirme', x: 'Kampanya' };
+  p.innerHTML = '<div class="cz-ust"><b>Kampanyalar</b><button type="button" class="cz-x-btn" aria-label="Kapat">✕</button></div>' + list.map((r, i) =>
+    '<div class="cz-li"><div><span class="cz-chip cz-' + r.tur + '">' + _esc(r.tur === 'b' ? 'Bilgi' : r.ad) + '</span> <b>' + _esc(r.tutar) + '</b><div class="cz-alt">' + tn[r.tur] + (r.tur === 'b' ? '' : r.kosul ? ' · koşul ' + _esc(r.kosul) : '') + ' · ' + _esc(r.tarih) + (r.tur === 'b' ? '<div class="cz-not">' + _esc(r.tam) + '</div>' : '') + '</div></div>'
+    + (r.tur === 'b' ? '' : '<button type="button" class="cz-ara" data-ad="' + _esc(r.ad) + '">Bu kampanyalı ürünler</button>') + '</div>').join('');
+  p.addEventListener('click', ev => {
+    if (ev.target.closest('.cz-x-btn')) { _czKapat(); return; }
+    const b = ev.target.closest('.cz-ara'); if (!b) return;
+    const s = document.getElementById('search'); if (s) { s.value = b.dataset.ad; s.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (typeof filterData === 'function') filterData(); _czKapat(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  document.body.appendChild(p);
+  const r = satir.getBoundingClientRect(), h = p.offsetHeight, top = r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6;
+  p.style.top = top + 'px';
+}, true);
 function renderTable(searchVal) {
   const kws = norm(searchVal||'').split(' ').filter(k=>k.length>0);
 
@@ -2532,7 +2583,7 @@ function renderTable(searchVal) {
     const tr = document.createElement('tr');
     tr.innerHTML = 
       '<td class="td-add-cell">' + btnHtml + '</td>' +
-      '<td>' + sigortaRozetHtml(u) + '<span class="product-name">' + (u[urunKey]||'') + '</span>' + (window.Prim ? window.Prim.rozet(u.Kod) : '') + (u._campAraRol ? _rolRozetHTML(u._campAraRol) : '') + (u[descKey]?'<span class="product-desc">'+u[descKey]+'</span>':'') + '</td>' +
+      '<td>' + sigortaRozetHtml(u) + '<span class="product-name">' + (u[urunKey]||'') + '</span>' + (window.Prim ? window.Prim.rozet(u.Kod) : '') + (u._campAraRol ? _rolRozetHTML(u._campAraRol) : '') + (u[descKey]?_campRozetHtml(u[descKey]):'') + '</td>' +
       '<td class="' + sc + '">' + stok + '</td>' +
       (isSahaPersonel() || isDestek()
         ? ('<td class="td-price price-blur td-nakit-wrap" data-urun="' + (u[urunKey]||'').replace(/"/g,'&quot;') + '" data-fiyat="' + (u.Nakit||0) + '" onclick="_fyGos(this)">Göster</td>' +
@@ -3498,6 +3549,18 @@ function kampanyaKontrolEt(urunler, bugun) {
       });
       if (/\[[^\]]*\]/.test(metin) && !/\[\d{2}\.\d{2}\.\d{2,4}\]/.test(metin)) ekle('c', 'uyari', c.grup, 'Bozuk tarih biçimi: ' + (metin.match(/\[[^\]]*\]/) || [''])[0], [kod]);
       if ((c.tip === 'birlesen' || c.tip === 'kilitli') && !(c.tutar > 0)) ekle('c', 'uyari', c.grup, 'Tutar okunamadı: ' + metin.slice(0, 40), [kod]);
+      // V12.20: kredi destek kampanyası — kurum adı tblOranlar (Kredi) ile aynı mı, plan sütunu var mı, tutar okunuyor mu
+      if (c.kredi) {
+        try {
+          const kr = (typeof allRates !== 'undefined' ? allRates : []).filter(r => String(r.Tip || '').toLowerCase() === 'kredi');
+          if (kr.length) {
+            const krs = kr.filter(r => String(r.Kart).toLowerCase() === String(c.kredi.kurum).toLowerCase());
+            if (!krs.length) ekle('c', 'uyari', c.grup, 'Kredi kurumu tblOranlar\'da yok: "' + c.kredi.kurum + '" (Kart adıyla aynı yazılmalı) — ' + metin.slice(0, 40), [kod]);
+            else if (!krs.some(r => c.kredi.erteleme ? Object.keys(r).some(k0 => { const pl = _krediPlanSutunu(k0); return pl && pl.plan === c.kredi.plan && parseFloat(String(r[k0]).replace(',', '.')) > 0; }) : parseFloat(String(r[c.kredi.taksit + 'Taksit']).replace(',', '.')) > 0)) ekle('c', 'uyari', c.grup, c.kredi.kurum + ' için ' + c.kredi.plan + ' oranı tblOranlar\'da yok — ' + metin.slice(0, 40), [kod]);
+          }
+          if (!(c.tutar > 0)) ekle('c', 'uyari', c.grup, 'Kredi kampanyası tutarı okunamadı: ' + metin.slice(0, 40), [kod]);
+        } catch (_e) { /* yoksay */ }
+      }
       // (d) süresi geçmiş
       if (c.sonTarih && bugun && bugun > c.sonTarih) ekle('d', 'bilgi', c.grup, 'Süresi geçmiş kampanya listede: ' + metin.slice(0, 40), [kod]);
       else if (c.tip === 'birlesen' || c.tip === 'kilitli') (grupMap[c.grup] = grupMap[c.grup] || []).push({ kod, camp: c });
@@ -3566,6 +3629,13 @@ function kkFiltre(k) { window._kkFiltre = k; renderKampanyaKontrol(false); }
 // Yeni format: "KEA -3000(2/A) ⎇"  →  id=KEA, tutar=3000, esik=2, rol=A, tip=birlesen
 // Eski format: "KEA -3k İnd. KÜ ⎇" →  id=KEA, tutar=3000, esik=2, rol=ANY
 function _buildCampObj(metin, tip) {
+  { const _km = String(metin || '').trim().match(/^([A-Za-zÇĞİÖŞÜçğıöşü][A-Za-zÇĞİÖŞÜçğıöşü.\-]*?)(?:(\d{1,2})E)?(\d{1,2})T%\s*(\d+(?:[.,]\d+)?)/);   // (_krediKampanyaCoz ile aynı; testler işlevi tek başına keser)
+    const _kr = _km && parseInt(_km[3]) >= 1 && parseFloat(_km[4].replace(',', '.')) < 100 ? { kurum: _km[1], erteleme: _km[2] ? parseInt(_km[2]) : 0, taksit: parseInt(_km[3]), plan: (_km[2] ? parseInt(_km[2]) + 'E' : '') + parseInt(_km[3]) + 'T', destek: parseFloat(_km[4].replace(',', '.')) } : null;   // "TOMBank" içindeki "ank" ANK kampanyası sanılmasın; fiyat gibi indirim sayılmasın
+    if (_kr && tip !== 'bilgi') {
+      const _tm = metin.match(/\[(\d{2})\.(\d{2})\.(\d{2,4})\]/); let _st = null;
+      if (_tm) { const y = _tm[3].length === 2 ? 2000 + parseInt(_tm[3]) : parseInt(_tm[3]); _st = new Date(Date.UTC(y, parseInt(_tm[2]) - 1, parseInt(_tm[1]), 20, 59, 59)); }
+      return { metin, tutar: _extractTutar(metin.replace(/%\s*\d+(?:[.,]\d+)?/, '')), tip: 'proje', grup: ('KREDI' + _kr.kurum + _kr.plan).toUpperCase().slice(0, 24), esik: 1, rol: 'ANY', sonTarih: _st, kredi: _kr };
+    } }
   // Tarih kontrolü: [GG.AA.YY] veya [GG.AA.YYYY] formatı
   const tarihMatch = metin.match(/\[(\d{2})\.(\d{2})\.(\d{2,4})\]/);
   let sonTarih = null;
@@ -3649,6 +3719,21 @@ function _buildCampObj(metin, tip) {
   return { metin, tutar, tip, grup, esik, rol, sonTarih };
 }
 
+// V12.20: Tüketici kredisi DESTEK kampanyası — "TOMBank2E3T%6 31.750 [30.11.26]❖" / "Zip3T%7,99 100.000 [..]❖"
+//   kurum (tblOranlar Kart adıyla aynı) + [erteleme]E + taksit T + %destek ; tutar = müşterinin ödeyeceği TOPLAM (kredi tahsilatı).
+//   Fiyat satırı değil ödeme planıdır: nakit (prim tabanı) değişmez, Abaküs → Tüketici Kredisi'nde otomatik seçilir. Diğer kampanyalarla birleşmez (proje gibi).
+function _krediKampanyaCoz(metin) {
+  const m = String(metin || '').trim().match(/^([A-Za-zÇĞİÖŞÜçğıöşü][A-Za-zÇĞİÖŞÜçğıöşü.\-]*?)(?:(\d{1,2})E)?(\d{1,2})T%\s*(\d+(?:[.,]\d+)?)/);
+  if (!m) return null;
+  const e = m[2] ? parseInt(m[2]) : 0, t = parseInt(m[3]), d = parseFloat(m[4].replace(',', '.'));
+  if (!(t >= 1) || !(d >= 0) || d >= 100) return null;
+  return { kurum: m[1], erteleme: e, taksit: t, plan: (e ? e + 'E' : '') + t + 'T', destek: d };
+}
+// tblOranlar kredi sütunu adı → { ay (taksit), erteleme, plan } ("2E3T" ya da "2ET3"); klasik "NTaksit" burada işlenmez
+function _krediPlanSutunu(anahtar) {
+  const m = String(anahtar || '').trim().match(/^(\d{1,2})E(\d{1,2})T$/i) || String(anahtar || '').trim().match(/^(\d{1,2})ET(\d{1,2})$/i);
+  return m ? { erteleme: parseInt(m[1]), ay: parseInt(m[2]), plan: parseInt(m[1]) + 'E' + parseInt(m[2]) + 'T' } : null;
+}
 function _extractTutar(metin) {
   // Parantez içindeki sayıları yoksay (eşik değerleri: "(Son 4 My)", "(2)", "(3)")
   // Köşeli parantez içindeki tarihleri ve normal parantez içini temizle
@@ -3971,6 +4056,7 @@ function recalculateAllGroupCampaigns() {
   // Koşul kaldırıldı: _campaigns yoksa zaten _campDisc de 0/undefined
   // olduğundan bu blok o üründe no-op çalışır, zararsızdır.
   basket.forEach(item => {
+    delete item._krediPlan;   // V12.20: kredi destek planı her hesapta yeniden kurulur
     if (item._projeNakit !== undefined) {
       delete item._projeNakit; // proje override'ı kaldır, ham nakit geri döner
       delete item._projeGrup;
@@ -4001,6 +4087,12 @@ function recalculateAllGroupCampaigns() {
     if (esik === 1) {
       // Anında uygula (tutar=0 → hediye ürünü, yine de _projeNakit set edilir)
       secimler.forEach(s => {
+        if (s.camp.kredi) {   // V12.20: kredi desteği fiyat değil ödeme planı — nakit/prim tabanı değişmez
+          s.item._krediPlan = { ...s.camp.kredi, tutar: s.camp.tutar };
+          if (!s.item._pendingGroups) s.item._pendingGroups = {};
+          s.item._pendingGroups[grup] = false;
+          return;
+        }
         if (s.camp.tutar >= 0) {
           s.item._projeNakit = s.camp.tutar;
           s.item._projeGrup  = s.camp.grup || grup; // SATIR İND. etiketi için
@@ -4323,7 +4415,9 @@ function renderCampaignPills(item, idx) {
       .replace(/\s*\[\d{2}\.\d{2}\.\d{2,4}\]\s*/g, '')
       .replace(/\s*\(\d+\/[A-Z]\)\s*/g, '')
       .trim();
-    const label = _esc(metinTemiz.length > 26 ? metinTemiz.slice(0,24) + '…' : metinTemiz);
+    const label = camp.kredi
+      ? _esc('🏦 ' + camp.kredi.kurum + ' ' + camp.kredi.plan + ' · %' + String(camp.kredi.destek).replace('.', ',') + ' destek')
+      : _esc(metinTemiz.length > 26 ? metinTemiz.slice(0,24) + '…' : metinTemiz);
 
     // Kalan eşik hesabı
     const esikGerekli = camp.esik || 1;
@@ -4437,7 +4531,7 @@ function renderCampaignPills(item, idx) {
       + `style="${baseStyle}${style}">`
       + (icon ? `<span style="font-size:.68rem;line-height:1">${icon}</span>` : '')
       + `<span style="margin-left:1px">${label}</span>`
-      + (isProje ? `<span style="font-size:.68rem;line-height:1">❖</span>` : '')
+      + (isProje && !camp.kredi ? `<span style="font-size:.68rem;line-height:1">❖</span>` : '')
       + pillRozet
       + searchDot
       + `</button>`;
@@ -4474,7 +4568,9 @@ function renderCampaignPills(item, idx) {
   }
   const summaryRow = secilenSayi > 0
     ? `<div style="display:flex;align-items:center;gap:5px;margin-top:3px">`
-      + (projeAktifPill
+      + (item._krediPlan
+        ? `<span style="font-size:.57rem;background:#dcfce7;color:#15803d;border-radius:3px;padding:1px 7px;font-weight:700">✓ 🏦 ${_esc(item._krediPlan.kurum)} ${_esc(item._krediPlan.plan)} · ödeme planı seçildi</span>`
+        : projeAktifPill
         ? (() => {
             // Satır özeti: "❖ EA+SFS · 159.999 TL" — kimlik + fiyat birlikte
             const grupEtiketi = (item._projeGrup || 'Proje').replace(/\s+[\d.,\[\]\s]+.*$/, '').trim() || 'Proje';
@@ -4866,6 +4962,17 @@ async function openAbakus() {
   }
 
   calcAbakus();
+  // V12.20: tek ürün + kredi destek kampanyası seçili → doğrudan Tüketici Kredisi sekmesi, kurum ve destekli plan satırı seçili
+  try {
+    const _kd = _sepetKrediDestek();
+    if (_kd) {
+      const _kur = [...new Set(allRates.filter(r => (r.Tip || '').toLowerCase() === 'kredi').map(r => r.Kart))].find(k => String(k).toLowerCase() === String(_kd.kurum).toLowerCase());
+      if (_kur) {
+        selectKrediKurum(_kur); switchAbakusTab('kredi');
+        setTimeout(() => { try { const rw = document.querySelector('#ab-result .ab-destek-row'); if (rw) abSatirTikla(rw); } catch (_e) { /* yoksay */ } }, 80);
+      }
+    }
+  } catch (_e) { /* destek akışı asla Abaküs'ü bozmaz */ }
 }
 
 // Abaküs, ödeme aksiyonundan (WA/Teklif/Satış) kapatılıyorsa bar gösterme
@@ -4882,6 +4989,13 @@ function closeAbakus() {
   _abakusClosedByAction = false; // sıfırla
 }
 
+// V12.20: sepette SEÇİLİ kredi destek planı — yalnızca tek kalemli sepette otomatik (çok kalemli sepette destek yalnız o ürüne ait, standart akış sürer)
+function _sepetKrediDestek() {
+  try {
+    const it = basket.find(x => x && x._krediPlan && x._krediPlan.tutar > 0 && (Number(x.adet) || 1) === 1); if (!it) return null;
+    return { ...it._krediPlan, nakit: Math.max(0, (Number(it.nakit) || 0) - (Number(it.itemDisc) || 0)), tekUrun: basket.length === 1 };
+  } catch (_e) { return null; }
+}
 // Abaküs aktif tab durumu: 'kart' | 'kredi'
 window._abAktifTab = 'kart';
 // Kredi için seçili kurum
@@ -5068,7 +5182,7 @@ function _qfEnIyiHesapla(idx) {
   const camps = parseCampaigns(item.aciklama || '');
   const aktif = c => c.tutar > 0 && !(c.sonTarih && new Date() > c.sonTarih);
   const tekliKamp = camps.some(c => ['birlesen', 'kilitli', 'bagimsiz'].includes(c.tip) && aktif(c) && (c.esik || 1) === 1);
-  const projeler = camps.map((c, ci) => ({ c, ci })).filter(x => x.c.tip === 'proje' && aktif(x.c) && (x.c.esik || 1) === 1);
+  const projeler = camps.map((c, ci) => ({ c, ci })).filter(x => x.c.tip === 'proje' && !x.c.kredi && aktif(x.c) && (x.c.esik || 1) === 1);
   const grupBilgi = camps.filter(c => ['birlesen', 'kilitli'].includes(c.tip) && aktif(c) && (c.esik || 1) > 1)
     .map(c => ({ grup: c.grup, esik: c.esik, tutar: c.tutar }));
   let fiyat = item.nakit, secim = [], kaynak = null, indirim = 0;
@@ -5423,12 +5537,54 @@ function _calcAbakusKredi(resEl, zRows, nakit, kurum) {
       if (isNaN(vadeFarki) || vadeFarki <= 0) return;
       const toplamHam = Math.round(nakit * (1 + vadeFarki / 100) / 50) * 50;
       const aylik  = yuvarlaKademe(toplamHam / ay, 1);
-      std.push({ ay, r, vadeFarki, aylik, toplam: aylik * ay });   // ✅ aylık 25/50/100/250/500 katı, toplam = aylık × ay
+      std.push({ ay, r, vadeFarki, aylik, toplam: aylik * ay, plan: '' });   // ✅ aylık 25/50/100/250/500 katı, toplam = aylık × ay
     });
   });
-  const anlasK = _abAnlasCoz(AK, std.map(x => ({ taksit: x.ay, stdToplam: x.toplam, label: kurum + ' ' + x.ay + ' Ay', zincir: x.r.Zincir || kurum })), nakit, nakit, window._abX);
+  // V12.20: ertelemeli planlar (tblOranlar'da "2E3T" = 2 ay ertele, 3 taksit) — yalnız dolu sütunlar listelenir
+  zRows.forEach(r => Object.keys(r).forEach(k => {
+    const pl = _krediPlanSutunu(k); if (!pl) return;
+    const vadeFarki = parseFloat(String(r[k]).replace(',', '.')); if (isNaN(vadeFarki) || vadeFarki <= 0) return;
+    const toplamHam = Math.round(nakit * (1 + vadeFarki / 100) / 50) * 50, aylik = yuvarlaKademe(toplamHam / pl.ay, 1);
+    std.push({ ay: pl.ay, r, vadeFarki, aylik, toplam: aylik * pl.ay, plan: pl.plan });
+  }));
+  // V12.21: 🏦 destekli plan uygunluğu — anlaşılan tutar ve tahsilatla uyumlu olmalı (kredi tutarı bankaya göre sabit; fark tahsilatla kapanır)
+  const kd = (() => { const k = _sepetKrediDestek(); return k && String(k.kurum).toLowerCase() === String(kurum).toLowerCase() ? k : null; })();
+  let kdDurum = null;
+  if (kd) {
+    const bazNakit = window._abBazNakit || nakit, vG = parseFloat(String(AK.deger || '').replace(/\s/g, '').replace(',', '.')), gerekliPesin = vG > 0 && AK.mod === 'toplam' ? _abKurus(vG - kd.tutar) : _abKurus(bazNakit - kd.nakit);
+    if (vG > 0 && AK.mod === 'aylik') kdDurum = { ok: false, mesaj: 'Destekli planda aylık taksit anlaşması yapılamaz; <b>Genel toplam</b> girin.' };
+    else if (gerekliPesin < -0.5) kdDurum = { ok: false, mesaj: 'Anlaşılan genel toplam (' + fmtK(vG) + '), destekli plan tutarından (' + fmtK(kd.tutar) + ') küçük olamaz.' };
+    else if (Math.abs((_pk.tutar || 0) - Math.max(0, gerekliPesin)) <= (vG > 0 && AK.mod === 'toplam' ? 0.5 : 1)) kdDurum = { ok: true };
+    else kdDurum = { ok: false, ekle: gerekliPesin > 0.5, mesaj: gerekliPesin > 0.5
+      ? (vG > 0 && AK.mod === 'toplam' ? 'Anlaşılan genel toplam ' + fmtK(vG) + ' → kredi ' + fmtK(kd.tutar) + ' sabit; ' : 'Diğer ürünler için ') + '<b>tahsilat toplamı ' + fmtK(gerekliPesin) + '</b> olmalı (şu an ' + fmtK(_pk.tutar || 0) + ').'
+      : 'Sepette yalnızca destekli ürün var: tahsilat gerekmez. Şu an <b>' + fmtK(_pk.tutar || 0) + '</b> tahsilat var; silin.' };
+  }
+  if (!(kdDurum && kdDurum.ok) && String(window._abHedef || '').charAt(0) === 'D') window._abHedef = '';   // bayat destek hedefi başka satırlara anlaşma uygulamasın
+  const _kdListe = kdDurum && kdDurum.ok ? [{ taksit: kd.taksit, anahtar: 'D' + kd.plan, stdToplam: kd.tutar, label: kurum + ' ' + kd.plan + ' · %' + String(kd.destek).replace('.', ',') + ' destek', zincir: kurum }] : [];
+  const anlasK = _abAnlasCoz(AK, std.map(x => ({ taksit: x.ay, anahtar: x.plan ? 'P' + x.plan : String(x.ay), stdToplam: x.toplam, label: kurum + ' ' + (x.plan || x.ay + ' Ay'), zincir: x.r.Zincir || kurum })).concat(_kdListe), nakit, nakit, window._abX);
   const ekK = anlasK.ek;
 
+  // V12.20: 🏦 bankanın desteklediği plan (ürün açıklamasındaki kredi kampanyası) — yalnız tek ürün + peşinsiz
+  try {
+    if (kd && kdDurum && !kdDurum.ok) {
+      const lbl0 = kurum + ' ' + kd.plan + ' · %' + String(kd.destek).replace('.', ',') + ' destek';
+      html += '<div style="background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:.72rem;font-weight:600;line-height:1.5">🏦 <b>' + lbl0 + '</b> planı henüz seçilemiyor<br>' + kdDurum.mesaj
+        + (kdDurum.ekle ? '<div><button type="button" onclick="tahEkle(\'Nakit\')" style="margin-top:7px;background:#047857;color:#fff;border:0;border-radius:8px;padding:7px 14px;font-size:.72rem;font-weight:700;cursor:pointer">➕ Tahsilat ekle</button></div>' : '') + '</div>';
+    }
+    if (kd && kdDurum && kdDurum.ok) {
+      const b = _abTaksitBol(kd.tutar, kd.taksit);
+      const satir = zRows.find(r => { const k = Object.keys(r).find(k0 => { const pl = _krediPlanSutunu(k0); return kd.erteleme ? pl && pl.plan === kd.plan : false; }); return !!k; }) || zRows.find(r => parseFloat(r[kd.taksit + 'Taksit']) > 0) || zRows[0];
+      const anaOran = (() => { if (!satir) return NaN; if (kd.erteleme) { const k = Object.keys(satir).find(k0 => { const pl = _krediPlanSutunu(k0); return pl && pl.plan === kd.plan; }); return k ? parseFloat(String(satir[k]).replace(',', '.')) : NaN; } return parseFloat(String(satir[kd.taksit + 'Taksit']).replace(',', '.')); })();
+      const beklenen = isNaN(anaOran) ? 0 : Math.round(nakit * (1 + Math.max(0, anaOran - kd.destek) / 100) / 50) * 50;
+      const label = kurum + ' ' + kd.plan + ' · %' + String(kd.destek).replace('.', ',') + ' destek';
+      const rowData = JSON.stringify({ kart: kurum, taksit: kd.taksit, tahsilat: _pk.tutar + kd.tutar, kartTutar: kd.tutar, pesin: _pk.tutar, pesinSekli: _pk.sekil, tahsilatlar: _pk.tutar > 0 ? (_pk.tahsilatlar || []) : [], aylik: b.aylik, zincir: (satir && satir.Zincir) || kurum, label, oran: Math.max(0, (isNaN(anaOran) ? 0 : anaOran) - kd.destek), ekIndirim: 0, stdToplam: kd.tutar, sonTaksit: b.son, banka: _pk.tutar > 0 ? (_pk.banka || null) : null, tip: 'kredi', krediPlan: kd.plan, krediDestek: kd.destek, hedefAnahtar: 'D' + kd.plan }).replace(/"/g, '&quot;');
+      const uyum = beklenen > 0 && Math.abs(beklenen - kd.tutar) > 50 ? '<span style="font-size:.6em;color:#b45309;display:block">⚠ Oranlardan hesap: ' + fmtN(beklenen) + ' ₺ (kampanya tutarı kullanılır)</span>' : '';
+      html += '<div class="ab-kredi-table-wrap"><table class="ab-kredi-table"><thead><tr><th colspan="3" style="background:#ecfdf5;color:#047857">🏦 Banka destekli plan</th></tr></thead><tbody>'
+        + `<tr class="ab-kredi-row ab-row-sel ab-destek-row" data-abrow="${rowData}" onclick="abSatirTikla(this)"><td><span class="ab-kredi-vade">${kd.erteleme ? kd.erteleme + ' Ay Ertele · ' + kd.taksit + ' Taksit' : kd.taksit + ' Ay'}</span><span class="ab-kredi-oran">%${String(kd.destek).replace('.', ',')} destek</span></td>`
+        + `<td><span class="ab-kredi-aylik">${fmtN(b.aylik)} ₺</span>${b.son > 0 ? '<span style="font-size:.6em;color:#7c3aed;display:block">son taksit ' + fmtK(b.son) + '</span>' : ''}</td>`
+        + `<td><span class="ab-kredi-toplam">${fmtN(kd.tutar)} ₺</span>${uyum}</td></tr></tbody></table></div>`;
+    }
+  } catch (_e) { /* destek satırı çizilemezse standart tablo sürer */ }
   html += '<div class="ab-kredi-table-wrap"><table class="ab-kredi-table">' +
     '<thead><tr>' +
     '<th>Vade</th>' +
@@ -5453,13 +5609,13 @@ function _calcAbakusKredi(resEl, zRows, nakit, kurum) {
     const rowData = JSON.stringify({
       kart: kurum, taksit: x.ay, tahsilat: _pk.tutar + x.toplam, kartTutar: x.toplam, pesin: _pk.tutar, pesinSekli: _pk.sekil, tahsilatlar: _pk.tutar > 0 ? (_pk.tahsilatlar || []) : [], aylik: x.aylik,
       zincir: x.r.Zincir || kurum,
-      label: kurum + ' ' + x.ay + ' Ay',
-      oran: x.vadeFarki, ekIndirim: x.ek, stdToplam: x.stdToplam || x.toplam, sonTaksit: x.son,
+      label: kurum + ' ' + (x.plan || (x.ay + ' Ay')), hedefAnahtar: x.plan ? 'P' + x.plan : String(x.ay),
+      oran: x.vadeFarki, ekIndirim: x.ek, stdToplam: x.stdToplam || x.toplam, sonTaksit: x.son, krediPlan: x.plan || '',
       banka: _pk.tutar > 0 ? (_pk.banka || null) : null,
       tip: 'kredi'
     }).replace(/"/g, '&quot;');
     html += `<tr class="ab-kredi-row ab-row-sel" data-abrow="${rowData}" onclick="abSatirTikla(this)">` +
-      `<td><span class="ab-kredi-vade">${x.ay} Ay</span><span class="ab-kredi-oran">%${x.vadeFarki}</span></td>` +
+      `<td><span class="ab-kredi-vade">${x.plan ? x.plan.replace(/^(\d+)E(\d+)T$/, '$1 Ay Ertele · $2 Taksit') : x.ay + ' Ay'}</span><span class="ab-kredi-oran">%${x.vadeFarki}</span></td>` +
       `<td><span class="ab-kredi-aylik">${fmtN(x.aylik)} ₺</span>${x.son > 0 ? '<span style="font-size:.6em;color:#7c3aed;display:block">son taksit ' + fmtK(x.son) + '</span>' : ''}</td>` +
       `<td><span class="ab-kredi-toplam">${fmtN(x.toplam)} ₺</span>` +
       (x.ek !== 0 ? '<span style="font-size:.6em;color:' + (x.ek < 0 ? '#b45309' : '#16a34a') + ';display:block">' + _abEkEt(x.ek) + (x.ek < 0 ? ' artış' : ' pazarlık') + '</span>' : '') +
@@ -5481,7 +5637,7 @@ function _calcAbakusKredi(resEl, zRows, nakit, kurum) {
   const actDiv = document.getElementById('ab-actions');
   if (actDiv) actDiv.style.display = 'none';
   if (AK.deger !== '' && window._abHedef) {
-    const hr = [...resEl.querySelectorAll('tr.ab-row-sel')].find(tr => { try { return String(JSON.parse(tr.dataset.abrow || '{}').taksit) === String(window._abHedef); } catch (_e) { return false; } });
+    const hr = [...resEl.querySelectorAll('tr.ab-row-sel')].find(tr => { try { const _d = JSON.parse(tr.dataset.abrow || '{}'); return String(_d.hedefAnahtar || _d.taksit) === String(window._abHedef); } catch (_e) { return false; } });
     if (hr) selectAbakusRow(hr);
   }
 }
@@ -5893,7 +6049,7 @@ function _abAnlasCoz(A, liste0, nakit, nakitTam, X) {
   const hedef = window._abHedef || '';
   let std = 0, n = 0, et = '';
   if (hedef === 'nakit') { std = X ? ON : nakitTam; n = 1; et = X ? 'Tahsilat' : 'Nakit'; }
-  else if (hedef) { const sr = liste0.find(x => String(x.taksit) === String(hedef)); if (sr) { std = sr.stdToplam; n = sr.taksit; et = sr.label + ' · ' + sr.zincir; } }
+  else if (hedef) { const sr = liste0.find(x => String(x.anahtar != null ? x.anahtar : x.taksit) === String(hedef)); if (sr) { std = sr.stdToplam; n = sr.taksit; et = sr.label + ' · ' + sr.zincir; } }
   if (!v) return { ...bos, std, hedefEt: et, n, genelStd: std ? ON + (hedef === 'nakit' ? 0 : std) : 0 };   // boş / 0 / geçersiz
   let ek;
   if (A.mod === 'indirim') {   // (eski) indirim kutusu: pozitif = indirim, eksi = artış — arayüzden kalktı, hesap uyumluluğu için duruyor
@@ -5917,7 +6073,7 @@ function _abAnlasCoz(A, liste0, nakit, nakitTam, X) {
     r.genelYeni = hedef === 'nakit' ? r.anlasilan : _abKurus(ON + r.anlasilan);
     const b = _abTaksitBol(r.anlasilan, n); r.aylik = b.aylik; r.son = b.son;
     // standart kart/kredi tutarının nakit değeri = nakit → anlaşılan tutarın nakit karşılığı orantılıdır; tahsilatlar kendi nakit değeriyle girer
-    { const sr2 = hedef && hedef !== 'nakit' ? liste0.find(x => String(x.taksit) === String(hedef)) : null; if (sr2 && sr2.oran) r.yuv = _abYuvarlamaPayi(X, nakit, Number(sr2.oran), Number(sr2.taksit), std, ek); }
+    { const sr2 = hedef && hedef !== 'nakit' ? liste0.find(x => String(x.anahtar != null ? x.anahtar : x.taksit) === String(hedef)) : null; if (sr2 && sr2.oran) r.yuv = _abYuvarlamaPayi(X, nakit, Number(sr2.oran), Number(sr2.taksit), std, ek); }
     r.nakitKarsilik = hedef === 'nakit' ? (X ? _abKurus(X.nakitOn - ek) : r.anlasilan) : _abKurus(r.anlasilan * nakit / std);
     const taban = X ? Number(X.taban) || 0 : (hedef === 'nakit' ? nakitTam : nakit);
     const nEq = hedef === 'nakit' ? r.nakitKarsilik : (X ? Number(X.nakitOn) || 0 : 0) + r.nakitKarsilik;
@@ -6391,7 +6547,7 @@ function calcAbakus() {
   // Anlaşılan tutar girildiyse hedef satır yeniden seçilir (render seçimi sildi; eylem paneli açık kalsın)
   if (A.deger !== '' && window._abHedef && !(_savedPlan && _savedPlan.kart)) {
     const hr = [...resEl.querySelectorAll('tr.ab-row-sel')].find(tr => {
-      try { const d = JSON.parse(tr.dataset.abrow || '{}'); return window._abHedef === 'nakit' ? d.type === 'nakit' : String(d.taksit) === String(window._abHedef); } catch (e) { return false; }
+      try { const d = JSON.parse(tr.dataset.abrow || '{}'); return window._abHedef === 'nakit' ? d.type === 'nakit' : String(d.hedefAnahtar || d.taksit) === String(window._abHedef); } catch (e) { return false; }
     });
     if (hr) selectAbakusRow(hr);
   }
@@ -6464,7 +6620,7 @@ function selectAbakusRow(rowEl) {
     const parsed = JSON.parse(raw);
     // Anlaşılan tutar seçili satıra bağlıdır: satır değişince (toplam / aylık modunda) tutar yeni satıra göre yeniden hesaplanır
     {
-      const yeniHedef = parsed.type === 'nakit' ? 'nakit' : (parsed.taksit ? String(parsed.taksit) : '');
+      const yeniHedef = parsed.type === 'nakit' ? 'nakit' : (parsed.hedefAnahtar ? String(parsed.hedefAnahtar) : (parsed.taksit ? String(parsed.taksit) : ''));
       const _A = _abAnlasDurum();
       const degisti = yeniHedef !== (window._abHedef || '');
       window._abHedef = yeniHedef;
@@ -15382,7 +15538,7 @@ async function logoutUser(silent = false) {
     let son = 0; try { son = Number(sessionStorage.getItem('_aygun_zorunlu_yenile') || 0); } catch (_) {}
     if(Date.now() - son > 20000) {
       try { sessionStorage.setItem('_aygun_zorunlu_yenile', String(Date.now())); } catch (_) {}
-      _soP.then(() => setTimeout(() => location.reload(), 300));
+      _soP.then(() => setTimeout(() => (window.__guvenliYenile || (() => location.reload()))(), 300));
     }
   }
 }
@@ -15480,8 +15636,10 @@ function optimizeCampaigns(opts) {
   if (!basket.length) return;
   if (!sessiz) haptic(20);
 
+  // V12.20: kredi destek planı (🏦) ödeme planıdır, indirim değil — En İyi sıfırlamasında korunur ve o ürün ⎇/🔒 adaylarından çıkar
+  const _krediKorunan = basket.map(item => Object.keys(item._selectedCamps || {}).filter(ci => item._selectedCamps[ci] && item._campaigns && item._campaigns[parseInt(ci)] && item._campaigns[parseInt(ci)].kredi));
   // 1. Sıfırla
-  basket.forEach(item => {
+  basket.forEach((item, _bix) => {
     item._selectedCamps = {};
     item._pendingGroups = {};
     if (item._projeNakit !== undefined) delete item._projeNakit;
@@ -15491,10 +15649,12 @@ function optimizeCampaigns(opts) {
   basket.forEach(item => {
     if (!item._campaigns) item._campaigns = parseCampaigns(item.aciklama||'');
   });
+  basket.forEach((item, bi) => { (_krediKorunan[bi] || []).forEach(ci => { item._selectedCamps[ci] = true; }); });
 
   // 2. Adayları topla
   const adaylar = [];
   basket.forEach((item, bi) => {
+    if ((_krediKorunan[bi] || []).length) return;   // V12.20: kredi destekli ürüne indirim kampanyası eklenmez (birleşmez)
     (item._campaigns||[]).forEach((camp, ci) => {
       if (camp.tip !== 'birlesen' && camp.tip !== 'kilitli') return;
       if (camp.tutar <= 0) return;
