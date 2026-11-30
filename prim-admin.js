@@ -200,8 +200,9 @@ const renkAl = ad => { let h = 0; String(ad || '?').split('').forEach(c => { h =
 const bas = ad => String(ad || '?').trim().charAt(0).toLocaleUpperCase('tr');
 const satisBul = id => { const r = sonKayitlar.find(x => x.sale && (x.sale.id === id || x.sale.satisNo === id)); return r ? r.sale : {}; };
 // V12.7: İNDİRİM = Teklif taslağında fiyatı düşürme (fiyat elle çekme) + Anlaşılan tutarda fiyatı düşürme (pazarlık) — ikisi de indirimdir; kampanya (❖ ✦ ⌗ ⎇) indirimi şirkete maliyet değildir, ayrı gösterilir.
-const indToplam = d => Math.max(0, (Number(d.personelInd) || 0) + (d.cekmeDahil ? 0 : Number(d.fiyatCekme) || 0));   // cekmeDahil: elle çekme zaten personelInd içinde
-const indKaynak = d => (d.personelInd > 0 && !(d.cekmeDahil && d.personelInd <= (Number(d.fiyatCekme) || 0)) ? 1 : 0) + (d.fiyatCekme > 0 ? 1 : 0);
+const _cekDahil = d => !!d.cekmeDahil || ((Number(d.fiyatCekme) || 0) > 0 && (Number(d.personelInd) || 0) >= (Number(d.fiyatCekme) || 0) - 0.5);   // eski damgalı kayıtlarda (V12.19 öncesi) cekmeDahil yok: personel indirimi elle çekmeye eşit/büyükse zaten içinde sayılır (8.000 → 16.000 hatası)
+const indToplam = d => Math.max(0, (Number(d.personelInd) || 0) + (_cekDahil(d) ? 0 : Number(d.fiyatCekme) || 0));   // cekmeDahil: elle çekme zaten personelInd içinde
+const indKaynak = d => (d.personelInd > 0 && !(_cekDahil(d) && d.personelInd <= (Number(d.fiyatCekme) || 0)) ? 1 : 0) + (d.fiyatCekme > 0 ? 1 : 0);
 const indirimMetni = d => 'Liste <b>' + TL(d.listeToplam) + '</b> → ödenen <b>' + TL(d.odenenToplam) + '</b>';
 const IKON = { '🏦': '₺', '🛠': '↘', '🔻': '↘', '🏷': '❖', '🧾': '⇄', '📉': '▲', '⚪': '○', '❓': '?', '✏️': '✎' };   // V12.7: rozetlerde sade, kurumsal simgeler (iç anahtar emoji kalır: filtreler bunlara bakar)
 const rozetHtml = z => '<span class="pa2-roz r' + z[2] + (z[3] ? ' ' + z[3] : '') + '"><i>' + (IKON[z[0]] || z[0]) + '</i>' + esc(z[1]) + '</span>';
@@ -890,10 +891,11 @@ function ayarHtml() {
     + katAdlari.map(c => { const x = T.kategoriler[c]; return '<tr><td>' + esc(c) + '</td><td><select class="pa-giris" style="width:auto" data-pa-yol="' + esc(JSON.stringify(['kategoriler', c, 'grup'])) + '" data-pa-metin="1"><option value="nitelikli"' + (x.grup !== 'verimsiz' ? ' selected' : '') + '>Nitelikli</option><option value="verimsiz"' + (x.grup === 'verimsiz' ? ' selected' : '') + '>Verimsiz</option></select></td><td style="width:70px">' + gir(['kategoriler', c, 'oran'], x.oran) + '</td><td style="width:60px">' + gir(['kategoriler', c, 'kdv'], x.kdv ?? '') + '</td></tr>'; }).join('')
     + '</tbody></table></div>';
   h += '<div class="pa-kart pa-kaydir"><h4>Ürün gamı → kategori</h4><p class="pa-not">Üründe yazan <b>Ürün Gamı</b> (Blender, Ütü, Tv…) hangi kategoriye giriyor. Yeni bir gam gelirse aşağıdaki düğmeyle ekleyip kategorisini seçin; seçilmezse "tanımsız" uyarısı çıkar.</p>'
-    + (tanimsiz.length ? '<div class="pa-uyari">Ürün listesinde olup kategorisi olmayan gamlar: ' + tanimsiz.map(g => '<button type="button" class="pa-btn gri" style="padding:4px 10px;margin:2px" data-pa-gam-ekle="' + esc(g) + '">＋ ' + esc(g) + '</button>').join('') + '</div>' : '')
+    + (tanimsiz.length ? '<div class="pa-uyari">Ürün listesinde olup kategorisi olmayan gamlar: ' + tanimsiz.map(g => '<button type="button" class="pa-btn gri" style="padding:4px 10px;margin:2px" data-pa-gam-ekle="' + esc(g) + '">＋ ' + esc(g) + '</button>').join('') + (tanimsiz.length > 1 ? '<div style="margin-top:6px"><button type="button" class="pa-btn" data-pa-gam-hepsi="' + esc(JSON.stringify(tanimsiz)) + '">＋ Hepsini listeye ekle (' + tanimsiz.length + ')</button></div>' : '') + '</div>' : '')
     + '<table class="pa-tab"><thead><tr><th>Gam</th><th>Kategori</th><th></th></tr></thead><tbody>'
     + Object.keys(T.gamKategori).sort((a, b) => a.localeCompare(b, 'tr')).map(g => '<tr><td>' + esc(g) + '</td><td>' + secKat(['gamKategori', g], T.gamKategori[g]) + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-gam-sil="' + esc(g) + '">✕</button></td></tr>').join('')
     + '</tbody></table><div class="pa-sat" style="grid-template-columns:1fr auto;margin-top:8px"><input class="pa-giris" id="pa-gam-yeni" placeholder="Yeni gam adı"><button type="button" class="pa-btn" id="pa-gam-yeni-ekle">＋ Gam ekle</button></div>'
+    + '<p class="pa-not" style="margin-top:10px"><b>Toplu yükleme:</b> Excel\'den iki sütunu (Gam, Kategori) kopyalayıp aşağı yapıştırın; her satır "Gam ⇥ Kategori" olmalı (sekme, ; veya = ayracı olur). Kategori adı yukarıdaki kategorilerden biriyle aynı olmalı.</p><textarea class="pa-giris" id="pa-gam-toplu" rows="5" placeholder="Blender;Küçük Ev Aletleri&#10;Tv;Elektronik" style="width:100%"></textarea><div style="margin-top:6px"><button type="button" class="pa-btn" id="pa-gam-toplu-btn">⬆ Toplu işle</button></div>'
     + (Object.keys(T.gamlar).length ? '<p class="pa-not">Gama özel istisnalar (kategori oranını ezer):</p><table class="pa-tab"><tbody>' + Object.keys(T.gamlar).map(g => '<tr><td>' + esc(g) + '</td><td style="width:70px">' + gir(['gamlar', g, 'oran'], T.gamlar[g].oran) + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-gamozel-sil="' + esc(g) + '">✕</button></td></tr>').join('') + '</tbody></table>' : '')
     + '<p class="pa-not">Hiç tanımı bulunamayan ürünler için varsayılan oran:</p><div class="pa-sat" style="grid-template-columns:1fr 70px 1fr 70px"><span>Nitelikli %</span>' + gir(['grupOran', 'nitelikli'], T.grupOran.nitelikli) + '<span>Verimsiz %</span>' + gir(['grupOran', 'verimsiz'], T.grupOran.verimsiz) + '</div></div>';
   h += '<div class="pa-kart"><h4>Sigorta / kasko / hizmet</h4><p class="pa-not">SC+ sigorta gibi hizmetler <b>nitelikli</b> sayılır. Prim: oran (%) <b>veya</b> sabit tutar (₺ / adet; sabit doluysa o kullanılır). Girilmezse sigorta primi 0 olur.</p>'
@@ -1031,6 +1033,18 @@ function olayBagla() {
     if (d.paNoktaSil !== undefined) { const i = Number(d.paNoktaSil), l = noktaTaslak || noktaListesi(); noktaDomOku(l); if (!l[i]) return; if (!(await onay('"' + l[i].ad + '" noktası çıkarılsın mı? (Eski satışlar bozulmaz; yeni raporda "Diğer" altında görünür.)'))) return; noktaTaslak = l; noktaTaslak.splice(i, 1); await noktaKaydet(false); return; }
     if (t.id === 'pa-nokta-kaydet') return noktaKaydet(true);
     if (d.paGamEkle) { taslak.gamKategori[d.paGamEkle] = taslak.gamKategori[d.paGamEkle] || ''; return yeniden(); }
+    if (d.paGamHepsi) { try { JSON.parse(d.paGamHepsi).forEach(g => { if (!(g in taslak.gamKategori)) taslak.gamKategori[g] = ''; }); } catch (_e) { /* yoksay */ } return yeniden(); }
+    if (t.id === 'pa-gam-toplu-btn') {
+      const tx = $('pa-gam-toplu'), kats = Object.keys(taslak.kategoriler); let ok = 0; const bad = [];
+      String((tx && tx.value) || '').split(/\r?\n/).forEach(satir => {
+        const p = satir.split(/\t|;|=/).map(x => x.trim()); if (!p[0]) return;
+        if (p[0].length < 80 && !p[1]) { if (!(p[0] in taslak.gamKategori)) taslak.gamKategori[p[0]] = ''; ok++; return; }
+        const k = kats.find(c => P.norm(c) === P.norm(p[1]));
+        if (k) { const var0 = Object.keys(taslak.gamKategori).find(g => P.norm(g) === P.norm(p[0])); taslak.gamKategori[var0 || p[0]] = k; ok++; } else { taslak.gamKategori[p[0]] = taslak.gamKategori[p[0]] || ''; bad.push(p[0] + ' → ' + p[1]); }
+      });
+      hata = ok + ' gam işlendi' + (bad.length ? '; kategori bulunamayan (elle seçin): ' + bad.join(', ') : '') + '. Kalıcı olması için en alttan "Ayarları kaydet".';
+      return yeniden();
+    }
     if (d.paGamSil) { delete taslak.gamKategori[d.paGamSil]; return yeniden(); }
     if (d.paGamozelSil) { delete taslak.gamlar[d.paGamozelSil]; return yeniden(); }
     if (t.id === 'pa-gam-yeni-ekle') { const v = $('pa-gam-yeni'), ad = v ? v.value.trim() : ''; if (ad && !(ad in taslak.gamKategori)) taslak.gamKategori[ad] = ''; return yeniden(); }
