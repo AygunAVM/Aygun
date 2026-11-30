@@ -745,7 +745,7 @@ async function kapMesajiUret() {
     if (ort30 > 0) kiy.push('son 1 ay ort. *' + kFmt(ort30) + '* ' + yuzFark(S.toplam, ort30));
     if (kiy.length) m += '> ' + kiy.join(' · ') + '\n';
     const tah = tahsilatToplam((kapSatislar || [])), tk = Object.keys(tah).sort((a, c) => tah[c] - tah[a]), tad = { 'Kart/POS': 'Kartlı işlem' };
-    if (tk.length) m += '* _ 💸 ' + tk.map(k => (tad[k] || k) + ' *' + kFmt(tah[k]) + '*').join(' · ') + '_\n';
+    if (tk.length) m += '* _💸 ' + tk.map(k => (tad[k] || k) + ' *' + kFmt(tah[k]) + '*').join(' · ') + '_\n';
     const bugunKisi = {}; (S.kisiler || []).forEach(k => { bugunKisi[P.norm(k.ad)] = k.kdvsiz; });
     const kl = sonuc.kisiler.filter(k => k.hedef > 0).map(k => {
       const x = hedefTaslak[String(k.email).toLowerCase()] || hedefTaslak[k.email] || {}, izin = izinGunleri(x.izin && x.izin[ay], n);
@@ -761,8 +761,7 @@ async function kapMesajiUret() {
       const yildiz = kl.slice().sort((a, c) => c.bugun - a.bugun)[0];
       if (yildiz && yildiz.bugun > 0) m += '\n✨Günün yıldızı: *' + bas2(yildiz.ad) + '*\n';
     }
-    m += '\n> Rakamlar KDV hariç, ' + ayAd + (saat ? ' ' + saat : '') + ' kapanış verisidir.';
-    if (kl.length) m += '\n> ↻ = hedefe ulaşmak için günlük gereken ciro (izinler düşülür).';
+    m += '\n> Rakamlar KDV hariç, *' + ayAd + (saat ? ' ' + saat : '') + '* kapanış verisidir.' + (kl.length ? ' *↻* haftalık izinler sonrası hedefe ulaşmak için günlük gereken ciro rakamını ifade etmektedir.' : '');
     kapMesaj = m;
   } catch (e) { hata = 'Kapanış mesajı hazırlanamadı: ' + (e && e.message); kapMesaj = ''; }
   yeniden();
