@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.28-20261129-1831';
+const APP_BUILD_VERSION = 'V12.29-20261129-2231';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -508,7 +508,7 @@ function _fbSerialize(obj) {
 //  3) "Yenile" butonları force=true ile çağırır ve TTL'i görmezden gelir.
 //  4) sipariş/analytics/motd de artık proposals/sales gibi localStorage'a
 //     yazılıyor — reload sonrası TTL içindeyse ekran boş kalmasın diye.
-const _FETCH_TTL_MS = 15 * 60 * 1000; // Rev 11.8: 4 dk → 15 dk (Firestore okuma tasarrufu; 'Yenile' düğmesi TTL'i atlar)
+const _FETCH_TTL_MS = 45 * 60 * 1000; // Rev 11.8: 4 dk → 15 dk (Firestore okuma tasarrufu; 'Yenile' düğmesi TTL'i atlar)
 
 function _fetchIsFresh(tsKey) {
   const ts = Number(localStorage.getItem(tsKey) || 0);
@@ -524,7 +524,7 @@ async function fetchProposalsOnce(force = false) {
     return true; // taze — ağa hiç gidilmedi
   }
   try {
-    const snap = await getDocs(query(_colProp(), orderBy('ts', 'desc'), limit(isAdmin() ? 300 : 150))); // Rev 11.8: personel son 150
+    const snap = await getDocs(query(_colProp(), orderBy('ts', 'desc'), limit(isAdmin() ? 200 : 100))); // okuma tasarrufu: 300/150 → 200/100
     proposals = snap.docs.map(d => d.data());
     localStorage.setItem('aygun_proposals', JSON.stringify(proposals));
     window._propLastFetchTs = Date.now();
@@ -567,7 +567,7 @@ async function fetchSiparisOnce(force = false) {
     return true; // taze — ağa hiç gidilmedi
   }
   try {
-    const snap = await getDocs(query(_colSiparis(), orderBy('ts', 'desc'), limit(isAdmin() ? 300 : 150)));
+    const snap = await getDocs(query(_colSiparis(), orderBy('ts', 'desc'), limit(isAdmin() ? 200 : 100)));
     window._siparisData = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     localStorage.setItem('aygun_siparis', JSON.stringify(window._siparisData));
     _markFetched('aygun_siparis_ts');
