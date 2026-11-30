@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.29-20261129-2231';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.29-20261129-2231';
+import * as P from './prim.js?v=V12.30-20261130-1527';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.30-20261130-1527';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -572,7 +572,7 @@ async function hesapla() {
     const ad = aktifDonem(); hesapDonem = ad; if (ad) ay = ad.bas.slice(0, 7);
     sonKayitlar = await ayKayitlari(ay, ad ? P.donemBilgi(ay, ad) : null); let ek = 0; bekleyenKayitlar = [];
     if (ayar().sevkiyatsizSay && !ad) { const dn = await ayDenetim(ay); dn.filter(x => x.durum === 'sevkiyatsiz').forEach(x => { sonKayitlar.push({ sale: x.sale, damga: P.damgaGecerli(x.sale.prim), teslimT: Date.parse(x.sale.ts) }); ek++; }); }
-    sonuc = sonucHesapla(); dzAcik = ''; destekVeri = null; try { await destekYukle(); } catch (_e) { /* */ }
+    sonuc = sonucHesapla(); dzAcik = ''; destekVeri = null; if (!kapSade) { try { await destekYukle(); } catch (_e) { /* */ } }
     mesaj = (sonKayitlar.length - ek) + ' teslim edilmiş satış okundu' + (ek ? ' + ' + ek + ' sevkiyatsız satış (satış tarihiyle)' : '') + '.';
   } catch (e) { hata = 'Hesap yapılamadı: ' + (e && e.message); sonuc = null; }
   yeniden();
@@ -702,7 +702,41 @@ function kapRaporHtml() {
 }
 // ═══ V12.29: WHATSAPP KAPANIŞ MESAJI ═══
 // Ciro (KDV hariç) + geçen hafta aynı gün / son 7 gün kıyası + tahsilat biçimleri (nakit düzeyi) + kişi bazlı: durum, kalan hedef, günlük gereken tutar.
-let kapMesaj = '';
+let kapMesaj = '', kapSade = false;
+// ASAMA-L: 🏁 düğmesi — yalnız KapanisYetkili kullanıcı; raporu üretir ve panoya kopyalar (başka ekran açmaz).
+async function kapanisRaporuKopyala(btn) {
+  if (kapSade) return;
+  const kul = kullanici() || {}; if (!(kul.KapanisYetkili === true || yonetici())) return;
+  const toast = (m, t) => { try { (W.showToast || (() => {}))(m, t || 'info'); } catch (_e) { /* yoksay */ } };
+  kapSade = true; if (btn) { btn.disabled = true; btn.style.opacity = '.55'; }
+  let ok = false;
+  const hazirla = (async () => {
+    cssEkle(); await ayarYukle(false); if (!hedeflerYuklendi) await hedefleriYukle();
+    kapGun = P.gunStr(Date.now()); ay = kapGun.slice(0, 7); sonuc = null; kapRapor = null; kapMesaj = ''; hata = '';
+    const h0 = hata; await kapMesajiUret();
+    if (!kapMesaj) throw new Error(hata || h0 || 'Rapor hazırlanamadı');
+    return kapMesaj;
+  })();
+  try {
+    toast('🏁 Rapor hazırlanıyor…', 'info');
+    try {
+      if (W.ClipboardItem && navigator.clipboard && navigator.clipboard.write) { await navigator.clipboard.write([new W.ClipboardItem({ 'text/plain': hazirla.then(t => new Blob([t], { type: 'text/plain' })) })]); ok = true; }
+    } catch (_e) { /* yedek yol aşağıda */ }
+    const metin = await hazirla;
+    if (!ok) { try { await navigator.clipboard.writeText(metin); ok = true; } catch (_e) { /* panel gösterilecek */ } }
+    if (ok) toast('✓ Kapanış raporu kopyalandı — WhatsApp\'a yapıştırın.', 'success');
+    else kapanisPanel(metin);
+  } catch (e) { toast('Rapor alınamadı: ' + (e && e.message ? e.message : e), 'error'); }
+  finally { kapSade = false; if (btn) { btn.disabled = false; btn.style.opacity = ''; } }
+}
+function kapanisPanel(metin) {   // pano izni yoksa: metin + Kopyala düğmesi
+  const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:16px;padding:16px;max-width:380px;width:100%;max-height:88vh;display:flex;flex-direction:column"><b style="margin-bottom:8px">🏁 Kapanış raporu</b><textarea readonly style="flex:1;min-height:240px;font-size:13px;padding:8px;border:1px solid #ccc;border-radius:10px;white-space:pre-wrap">' + esc(metin) + '</textarea><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="kp-kapat" style="flex:1;padding:11px;border:1px solid #ccc;border-radius:10px;background:#fff">Kapat</button><button type="button" id="kp-kopya" style="flex:1;padding:11px;border:0;border-radius:10px;background:#1C1C1E;color:#fff;font-weight:600">Kopyala</button></div></div>';
+  document.body.appendChild(ov);
+  ov.querySelector('#kp-kapat').onclick = () => ov.remove();
+  ov.querySelector('#kp-kopya').onclick = async () => { const ta = ov.querySelector('textarea'); try { await navigator.clipboard.writeText(metin); } catch (_e) { ta.select(); try { document.execCommand('copy'); } catch (_e2) { /* yoksay */ } } ov.querySelector('#kp-kopya').textContent = '✓ Kopyalandı'; };
+}
+W.kapanisRaporuKopyala = kapanisRaporuKopyala;
 const kFmt = v => { const n = Math.round(Number(v || 0) / 1000); return n.toLocaleString('tr-TR') + 'k'; };
 const yuzFark = (b, o) => (o > 0 ? (b >= o ? '▲%' : '▼%') + Math.round(Math.abs(b - o) / o * 100) : '—');
 const bas2 = ad => { const p = String(ad || '?').trim().split(/\s+/); const bas = s => (s || '').charAt(0).toLocaleUpperCase('tr-TR'); return p.length > 1 ? bas(p[0]) + '.' + bas(p[p.length - 1]) : bas(p[0]); };
