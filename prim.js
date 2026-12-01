@@ -246,14 +246,16 @@ export function ekstraTutar(ayar, kod, gun) {
   return { tutar: r2(t), tekil: r2(tekil), liste };
 }
 // V12.8: bir satışın (damga) özel ürün primi — adet ile çarpılır, kalem indirimliyse aynı oranda (ozelKat) düşer; tekil modda normal kalem primi düşülür.
+export const ozelAnahtar = e => [String(e.kod || '').trim(), e.bas || '', e.bit || '', e.mod === 'tekil' ? 't' : 'e', sayiya(e.tutar)].join('|');
 export function ozelHesap(ayar, d, gun) {
-  let ek = 0, ham = 0, dus = 0;
+  let ek = 0, ham = 0, dus = 0; const kir = [];
   for (const k of (d && d.kalemler) || []) {
     const e = ekstraTutar(ayar, k.kod, gun), adet = Number(k.adet) > 0 ? Number(k.adet) : 1, kat = k.ozelKat != null ? Number(k.ozelKat) : 1;
     const toplam = (e.tutar + e.tekil) * adet; if (!(toplam > 0)) continue;
     ham += toplam; ek += toplam * kat; if (e.tekil > 0) dus += Number(k.prim) || 0;
+    e.liste.forEach(x => kir.push({ anahtar: ozelAnahtar(x), adet, tutar: sayiya(x.tutar) * adet * kat }));   // kampanya bazında etki (arşiv/analiz)
   }
-  return { ek: r2(ek), ham: r2(ham), dus: r2(dus) };
+  return { ek: r2(ek), ham: r2(ham), dus: r2(dus), kir };
 }
 // V12.8: vitrin / sepet için ÜRÜN primi (₺, KDV'siz nakit × gam oranı) — Excel'deki Prim sütunu yerine PWA kendi hesaplar. Aktif tekil özel prim varsa o geçerlidir.
 export function urunPrimi(ayar0, u, gun) {
@@ -359,7 +361,7 @@ export function donemHedef(h, bas, bit) {
 export function aySonuc({ kayitlar, ayar: ayar0, hedefler, ay, bugun, urunBul, duzeltmeler, donem, gorunum, bekleyenler }) {
   const ayar = ayarBirlestir(ayar0), H = hedefler || {}, D = donemBilgi(ay, donem), n = D.gunSayisi, simdi = bugun || Date.now(), GR = gorunum || {};
   const bugunG = gunStr(simdi), gun = bugunG < D.bas ? 0 : bugunG > D.bit ? n : gunFark(D.bas, bugunG) + 1;
-  const kisiler = {};
+  const kisiler = {}, OZK = {};
   const DZ = duzeltmeler || {};
   const kisi = (em, ad) => (kisiler[em] = kisiler[em] || { email: em, ad: ad || em.split('@')[0], kesin: 0, duzeltmeSayisi: 0, duzeltmeFark: 0, satisSayisi: 0, kdvsiz: 0, nitelikli: 0, verimsiz: 0, brut: 0, ekstra: 0, ekstraKesinti: 0, liste: 0, ind: 0, kalemler: [] });
   Object.keys(H).forEach(em => kisi(em.toLowerCase(), H[em].ad));
@@ -377,6 +379,7 @@ export function aySonuc({ kayitlar, ayar: ayar0, hedefler, ay, bugun, urunBul, d
     K.satisSayisi++; K.kdvsiz = r2(K.kdvsiz + d.toplamKdvsiz); K.nitelikli = r2(K.nitelikli + d.nitelikliKdvsiz); K.verimsiz = r2(K.verimsiz + d.verimsizKdvsiz);
     K.brut = r2(K.brut + d.brutPrim); K.liste = r2(K.liste + d.listeToplam); K.ind = r2(K.ind + d.personelInd);
     const oz = ozelHesap(ayar, d, gunStr(t)), dus = dz && dz.prim != null && isFinite(Number(dz.prim)) ? 0 : Math.min(oz.dus, d.brutPrim);   // yönetici düzeltmesi varsa normal prim düşülmez
+    oz.kir.forEach(x => { const o = (OZK[x.anahtar] = OZK[x.anahtar] || { adet: 0, tutar: 0 }); o.adet += x.adet; o.tutar = r2(o.tutar + x.tutar); });
     K.ekstra = r2(K.ekstra + oz.ek); K.ekstraKesinti = r2((K.ekstraKesinti || 0) + (oz.ham - oz.ek)); K.brut = r2(K.brut - dus);
     K.kalemler.push({ saleNo: s.id || s.satisNo || '', t, d, ekstra: oz.ek, ekDus: dus, musteri: String(s.custName || '').replace(/&amp;/g, '&') });
   }
@@ -423,7 +426,7 @@ export function aySonuc({ kayitlar, ayar: ayar0, hedefler, ay, bugun, urunBul, d
   const ekip = { ay, gun, gunSayisi: n, kalanGun, donem: { bas: D.bas, bit: D.bit, tamAy: D.tamAy }, beklenenOran: r2(bek * 100), kisiSayisi: aktif.length, indirimOrani: r2(ekipInd),
     ortVerimlilik: ort(k => k.verimlilik), ortHedefYuzde: ort(k => k.hedefYuzde), ortNitelikliYuzde: ort(k => k.nitelikliYuzde), golge: !!ayar.golge,
     toplamKdvsiz: r2(liste.reduce((a, k) => a + k.kdvsiz, 0)), toplamHedef: r2(liste.reduce((a, k) => a + k.hedef, 0)) };
-  return { ekip, kisiler: aktif };
+  return { ekip, kisiler: aktif, ozelKirilim: OZK };
 }
 
 // ═══ V12.8: PRİM SİGORTASI — aykırı / uçuk değerleri yönetici ÖNCEDEN yakalasın (saf fonksiyonlar; ekran prim-admin.js'de) ═══
@@ -446,7 +449,7 @@ export function ayarKontrol(ayar0, urunler, bugun) {
     if (!(t > 0)) u.push({ s: 'k', m: 'Özel prim ' + ad + ': tutar girilmemiş.' });
     if (e.bas && e.bit && e.bit < e.bas) u.push({ s: 'k', m: 'Özel prim ' + ad + ': bitiş tarihi başlangıçtan önce.' });
     if (!e.bit) u.push({ s: 's', m: 'Özel prim ' + ad + ': bitiş tarihi yok, süresiz çalışır.' });
-    else if (e.bit < gun) u.push({ s: 'b', m: 'Özel prim ' + ad + ': süresi dolmuş (' + e.bit + '), pasife alabilirsiniz.' });
+    else if (e.bit < gun) { /* süresi dolmuş: Arşiv bölmesinde durur, uyarı gerekmez */ }
     if (e.bas && e.bit && gunFark(e.bas, e.bit) > 60) u.push({ s: 's', m: 'Özel prim ' + ad + ': ' + (gunFark(e.bas, e.bit) + 1) + ' günlük aralık — uzun.' });
     const x = ub(e.kod);
     if (x && t > 0) { try { const np = urunPrimi({ ...ayar, ekstra: [] }, x, gun).prim, nakit = Number(x.Nakit) || 0; if (np > 0 && t > np * 3 && t > 200) u.push({ s: 's', m: 'Özel prim ' + ad + ': ' + TLy(t) + ' / adet, ürünün normal priminin (' + TLy(np) + ') ' + Math.round(t / np) + ' katı.' }); if (nakit > 0 && t > nakit * 0.10) u.push({ s: 'k', m: 'Özel prim ' + ad + ': ' + TLy(t) + ', ürün fiyatının (' + TLy(nakit) + ') %10\'undan fazla.' }); } catch (_e) { /* */ } }

@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.30-20261130-1527';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.30-20261130-1527';
+import * as P from './prim.js?v=V12.31-20261201-0959';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.31-20261201-0959';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -904,6 +904,19 @@ function urunSecAc(idx) {
   });
 }
 
+// Özel prim arşivi: süresi dolmuş veya elle arşive alınmış kayıtlar (hesapta kalır; vitrin/sepette görünmez)
+const ozArsivMi = e => !!(e && (e.arsiv === true || (e.bit && e.bit < P.gunStr(Date.now()))));
+function ozArsivHtml() {
+  const T = taslak, liste = (T.ekstra || []).map((e, i) => [e, i]).filter(([e]) => ozArsivMi(e));
+  if (!liste.length) return '';
+  const kir = (sonuc && sonuc.ozelKirilim) || {};
+  return '<details class="pa2-oz-arsiv" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">📁 Geçmiş özel primler (' + liste.length + ')</summary>'
+    + '<p class="pa-not">Vitrinde ve sepette görünmez; geçmiş teslimlerin hesabında aynen durur. "Seçili dönem etkisi" Hesap ekranında seçili ayın/dönemin rakamıdır.</p>'
+    + liste.map(([e, i]) => { const k = kir[P.ozelAnahtar(e)]; return '<div class="pa2-oz-k" style="opacity:.92"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>⭐ ' + esc(e.kod || '?') + ' · ' + esc(urunAdi(e.kod) || e.ad || '') + '</b><span style="font-size:.78rem;color:#888">' + esc(e.bas || '?') + ' → ' + esc(e.bit || '?') + '</span></div>'
+      + '<div style="font-size:.82rem;margin:6px 0">' + (e.mod === 'tekil' ? '🎯 Tekil' : '➕ Ek') + ' · ' + esc(e.tutar || 0) + ' ₺ / adet' + (e.ad ? ' · ' + esc(e.ad) : '') + ' · <b>Seçili dönem etkisi:</b> ' + (k ? k.adet + ' adet · ' + TL2(k.tutar) : (sonuc ? 'yok' : 'Hesap ekranını bir kez çalıştırın')) + '</div>'
+      + '<div style="display:flex;gap:8px"><button type="button" class="pa-btn gri" style="padding:6px 10px" data-pa-ekstra-geri="' + i + '">↩ Yeniden etkinleştir</button><button type="button" class="pa-btn gri" style="padding:6px 10px;color:#c0392b" data-pa-ekstra-sil="' + i + '">🗑 Kalıcı sil</button></div></div>'; }).join('')
+    + '</details>';
+}
 function ayarHtml() {
   const T = taslak, urunGamlari = (() => { try { const l = (W._primBridge && W._primBridge.urunler && W._primBridge.urunler()) || []; const s = new Set(); l.forEach(p => { const k = Object.keys(p).find(x => P.norm(x).includes('gam')); if (k && p[k]) s.add(String(p[k]).trim()); }); return [...s]; } catch (_e) { return []; } })();
   const tanimsiz = urunGamlari.filter(g => !Object.keys(T.gamlar).some(x => P.norm(x) === P.norm(g)) && !Object.keys(T.gamKategori).some(x => P.norm(x) === P.norm(g) && T.gamKategori[x]) && !Object.keys(T.kategoriler).some(x => P.norm(x) === P.norm(g)) && P.norm(g) !== 'sigorta');
@@ -938,13 +951,15 @@ function ayarHtml() {
     + Object.keys(T.urunler).map(k => '<tr><td>' + esc(k) + '</td><td style="width:70px">' + gir(['urunler', k, 'oran'], T.urunler[k].oran ?? '') + '</td><td style="width:60px">' + gir(['urunler', k, 'kdv'], T.urunler[k].kdv ?? '') + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-urun-sil="' + esc(k) + '">✕</button></td></tr>').join('')
     + '</tbody></table><div class="pa-sat" style="grid-template-columns:1fr auto;margin-top:8px"><input class="pa-giris" id="pa-urun-yeni" placeholder="Ürün kodu"><button type="button" class="pa-btn" id="pa-urun-ekle">＋ Ekle</button></div></div>';
   const ozelH = '<div class="pa-kart pa-kaydir pa2-ozel"><h4>Özel ürün primi (tarihli, vitrinde ⭐ rozet)</h4><p class="pa-not">Seçilen tarih aralığında <b>teslim edilen</b> satışlara uygulanır; vitrinde ⭐ rozetiyle görünür. Tutar <b>adet başına</b>dır. Satış indirimli yapılmışsa özel prim de aynı oranda düşer.</p>'
-    + T.ekstra.map((e, i) => '<div class="pa2-oz-k"><div class="pa2-oz-ust"><span class="pa2-oz-yildiz">⭐</span>' + onoff(['ekstra', i, 'aktif'], e.aktif !== false, 'Aktif') + '<button type="button" class="pa-btn gri pa2-oz-sil" data-pa-ekstra-sil="' + i + '" title="Sil">✕</button></div>'
+    + T.ekstra.map((e, i) => ozArsivMi(e) ? '' : '<div class="pa2-oz-k"><div class="pa2-oz-ust"><span class="pa2-oz-yildiz">⭐</span>' + onoff(['ekstra', i, 'aktif'], e.aktif !== false, 'Aktif') + '<button type="button" class="pa-btn gri" style="padding:6px 10px;font-size:.78rem;white-space:nowrap" data-pa-ekstra-arsiv="' + i + '" title="Bitir ve arşive al (geçmiş hesaplar korunur)">📁 Arşive al</button></div>'
       + '<button type="button" class="pa2-urunsec" data-pa-urunsec="' + i + '">' + (e.kod ? '<span class="pa2-us-kod">' + esc(e.kod) + '</span><span class="pa2-us-ad">' + esc(urunAdi(e.kod) || 'Ürün listede yok') + '</span><span class="pa2-us-prim">' + (normalPrimYazi(e.kod)) + '</span>' : '<span class="pa2-us-bos">🔎 Ürün seç (kod, ad veya gam ile ara)</span>') + '<span class="pa2-us-ok">›</span></button>'
       + '<div class="pa2-oz-g" style="grid-template-columns:1fr"><label><small>Açıklama (opsiyonel)</small>' + metin(['ekstra', i, 'ad'], e.ad, 'Kampanya adı') + '</label></div>'
       + '<div class="pa2-oz-g"><label><small>Başlangıç</small>' + metin(['ekstra', i, 'bas'], e.bas, '', 'date') + '</label><label><small>Bitiş</small>' + metin(['ekstra', i, 'bit'], e.bit, '', 'date') + '</label></div>'
       + '<div class="pa2-oz-g pa2-oz-2"><label><small>Tutar (₺ / adet)</small>' + gir(['ekstra', i, 'tutar'], e.tutar, ' placeholder="250"') + '</label><label><small>Uygulama şekli</small><select class="pa-giris" data-pa-yol="' + esc(JSON.stringify(['ekstra', i, 'mod'])) + '"><option value="ek"' + (e.mod !== 'tekil' ? ' selected' : '') + '>➕ Normal primin ÜSTÜNE ekle</option><option value="tekil"' + (e.mod === 'tekil' ? ' selected' : '') + '>🎯 Normal prim YERİNE (tekil)</option></select></label></div>'
       + '<div class="pa2-oz-ip">' + (e.mod === 'tekil' ? '<b>Tekil:</b> ürünün normal primi yok sayılır; satış yalnız <b>' + esc(e.tutar || 0) + ' ₺ / adet</b> prim getirir.' : '<b>Ek:</b> ürünün normal primi + <b>' + esc(e.tutar || 0) + ' ₺ / adet</b> verilir.') + '</div></div>').join('')
-    + '<button type="button" class="pa-btn" id="pa-ekstra-ekle">＋ Özel prim ekle</button></div>';
+    + '<button type="button" class="pa-btn" id="pa-ekstra-ekle">＋ Özel prim ekle</button>'
+    + '<p class="pa-not" style="margin-top:8px">ℹ️ Bir özel primi <b>silmeyin</b>: geçmiş ayların hesabı da değişir. <b>Arşive al</b> dersen bugün biter, geçmiş teslimler aynen kalır. Tarihleri sonradan değiştirmek de o aralıktaki geçmiş teslimlerin hesabını değiştirir.</p>'
+    + ozArsivHtml() + '</div>';
   const kisiler = (kisiListesi || []).slice();   // V12.3: yalnız rolü 'satis' olanlar (destek/admin ve eski hedefli kişiler listelenmez; kayıtlı hedefleri silinmez)
   const hedefH = (() => {
     const n = P.ayGunSayisi(ay), bugunG = P.gunStr(Date.now()), buAy = bugunG.slice(0, 7) === ay, g0 = buAy ? Number(bugunG.slice(8)) : 0;
@@ -990,7 +1005,7 @@ function ayarTemizle(T) {
   o.grupOran = { nitelikli: sayi(T.grupOran.nitelikli), verimsiz: sayi(T.grupOran.verimsiz) };
   o.sigorta = { oran: sayi(T.sigorta.oran), sabit: sayi(T.sigorta.sabit), kdv: sayi(T.sigorta.kdv) || o.kdv };
   o.urunler = {}; Object.keys(T.urunler).forEach(k => { const x = T.urunler[k], t = {}; if (String(x.oran ?? '').trim() !== '') t.oran = sayi(x.oran); if (String(x.kdv ?? '').trim() !== '') t.kdv = sayi(x.kdv); if (k.trim()) o.urunler[k.trim()] = t; });
-  o.ekstra = T.ekstra.filter(e => String(e.kod || '').trim()).map((e, i) => ({ id: e.id || ('e' + Date.now().toString(36) + i), kod: String(e.kod).trim(), ad: String(e.ad || '').trim(), tutar: sayi(e.tutar), bas: e.bas || '', bit: e.bit || '', aktif: e.aktif !== false, mod: e.mod === 'tekil' ? 'tekil' : 'ek' }));
+  o.ekstra = T.ekstra.filter(e => String(e.kod || '').trim()).map((e, i) => ({ id: e.id || ('e' + Date.now().toString(36) + i), kod: String(e.kod).trim(), ad: String(e.ad || '').trim(), tutar: sayi(e.tutar), bas: e.bas || '', bit: e.bit || '', aktif: e.aktif !== false, mod: e.mod === 'tekil' ? 'tekil' : 'ek', ...(e.arsiv === true ? { arsiv: true } : {}) }));
   return o;
 }
 // Kayıttan sonra sayfayı en üste al (mesaj/uyarı orada görünür): kaydırılabilen tüm üst kapları sıfırla
@@ -1095,7 +1110,9 @@ function olayBagla() {
     if (d.paSigGit) { acikKisi = d.paSigGit; alt = 'hesap'; yeniden(); const e2 = document.querySelector('.pa2-kisi.acik'); if (e2 && e2.scrollIntoView) e2.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (d.paUrunsec !== undefined) return urunSecAc(Number(d.paUrunsec));
     if (t.id === 'pa-ekstra-ekle') { taslak.ekstra.push({ kod: '', ad: '', tutar: '', bas: P.gunStr(Date.now()), bit: '', aktif: true, mod: 'ek' }); return yeniden(); }
-    if (d.paEkstraSil !== undefined) { taslak.ekstra.splice(Number(d.paEkstraSil), 1); return yeniden(); }
+    if (d.paEkstraArsiv !== undefined) { const e = taslak.ekstra[Number(d.paEkstraArsiv)]; if (e) { const bg = P.gunStr(Date.now()); e.arsiv = true; if (!e.bit || e.bit > bg) e.bit = bg; } mesaj = 'Arşive alındı (bugün bitti). Kalıcı olması için en alttan "Ayarları kaydet".'; return yeniden(); }
+    if (d.paEkstraGeri !== undefined) { const e = taslak.ekstra[Number(d.paEkstraGeri)]; if (e) { delete e.arsiv; e.aktif = true; if (e.bit && e.bit < P.gunStr(Date.now())) e.bit = ''; } mesaj = 'Yeniden etkinleştirildi — bitiş tarihini kontrol edin.'; return yeniden(); }
+    if (d.paEkstraSil !== undefined) { if (!confirm('Bu özel prim KALICI silinsin mi?\n\nBu tarih aralığında teslim edilmiş satışların hesabı da değişir (özel puanlar düşer). Genelde "Arşive al" yeterlidir.')) return; taslak.ekstra.splice(Number(d.paEkstraSil), 1); return yeniden(); }
     if (t.id === 'pa-barem-ekle') { taslak.verimlilik.baremler = taslak.verimlilik.baremler || []; taslak.verimlilik.baremler.push({ esik: '', oran: '' }); return yeniden(); }
     if (d.paBaremSil !== undefined) { taslak.verimlilik.baremler.splice(Number(d.paBaremSil), 1); return yeniden(); }
     if (d.paSim) return yeniden();
