@@ -36,6 +36,7 @@ export function varsayilanAyar() {
     kdv: 20,                                       // varsayılan KDV %
     kategoriler: JSON.parse(JSON.stringify(KATEGORILER)),   // { 'AKSESUAR': { grup, oran(%), kume?, kdv? } }
     gamKategori: { ...GAM_KATEGORI },              // { 'Blender': 'KÜÇÜK EV ALETLERİ' }
+    indirimLimit: { aktif: false, genel: 5, sureDk: 30, adminDahil: false },   // V12.32: personel indirim sınırı (kampanya sonrası fiyata göre %); aşılırsa yönetici kodu gerekir
     gamlar: {},                                    // gama ÖZEL istisna (kategoriyi ezer): { 'Blender': { grup, oran(%), kdv? } }
     grupOran: { nitelikli: 0.7, verimsiz: 0.2 },   // gamı tanımsız ürünler için
     urunler: {},                                   // { 'KOD': { oran?, kdv? } }
@@ -65,6 +66,7 @@ export function ayarBirlestir(k) {
   if (!(Number(k.surum) >= 2)) Object.keys(o.gamlar).forEach(g => { const x = o.gamlar[g]; if (g in OLD_DEF && x && sayiya(x.oran) === OLD_DEF[g]) delete o.gamlar[g]; });   // V12.2'den kalan eski varsayılan gam satırları kategori kuralını ezmesin
   o.kategoriler = { ...v.kategoriler }; Object.keys(k.kategoriler || {}).forEach(c => { o.kategoriler[c] = { ...(v.kategoriler[c] || {}), ...k.kategoriler[c] }; });
   o.gamKategori = { ...v.gamKategori, ...(k.gamKategori || {}) };
+  o.indirimLimit = { ...v.indirimLimit, ...(k.indirimLimit || {}) };
   o.surum = 2;
   o.grupOran = { ...v.grupOran, ...(k.grupOran || {}) };
   o.sigorta = { ...v.sigorta, ...(k.sigorta || {}) };
@@ -103,7 +105,7 @@ export function gamBul(ayar, gam) {
   }
   if (bulunan) {
     const grup = bulunan.grup === 'verimsiz' ? 'verimsiz' : 'nitelikli';
-    return { ad, kategori, grup, oran: sayiya(bulunan.oran ?? ayar.grupOran[grup]), kdv: bulunan.kdv != null && bulunan.kdv !== '' ? sayiya(bulunan.kdv) : null, bilinmiyor: false };
+    return { ad, kategori, grup, maxInd: bulunan.maxInd != null && bulunan.maxInd !== '' ? sayiya(bulunan.maxInd) : null, oran: sayiya(bulunan.oran ?? ayar.grupOran[grup]), kdv: bulunan.kdv != null && bulunan.kdv !== '' ? sayiya(bulunan.kdv) : null, bilinmiyor: false };
   }
   // Tanımsız gam: bilinmeyenler nitelikli sayılır; Admin ekranında "tanımsız gam" uyarısı çıkar
   return { ad: String(gam || ''), kategori: '', grup: 'nitelikli', oran: sayiya(ayar.grupOran.nitelikli), kdv: null, bilinmiyor: true };
@@ -116,8 +118,21 @@ export function kalemSinifi(ayar, kalem) {
     return { tur: 'sigorta', grup: 'nitelikli', oran: ur && ur.oran != null && ur.oran !== '' ? sayiya(ur.oran) : sayiya(s.oran), sabit: sayiya(s.sabit), kdv: ur && ur.kdv != null && ur.kdv !== '' ? sayiya(ur.kdv) : (s.kdv != null && s.kdv !== '' ? sayiya(s.kdv) : sayiya(ayar.kdv)), gam: 'Sigorta', bilinmiyor: false };
   }
   const g = gamBul(ayar, kalem.gam);
-  return { tur: 'urun', grup: g.grup, oran: ur && ur.oran != null && ur.oran !== '' ? sayiya(ur.oran) : g.oran, sabit: 0,
+  return { tur: 'urun', grup: g.grup, maxInd: ur && ur.maxInd != null && ur.maxInd !== '' ? sayiya(ur.maxInd) : g.maxInd, oran: ur && ur.oran != null && ur.oran !== '' ? sayiya(ur.oran) : g.oran, sabit: 0,
     kdv: ur && ur.kdv != null && ur.kdv !== '' ? sayiya(ur.kdv) : (g.kdv != null ? g.kdv : sayiya(ayar.kdv)), gam: g.ad || String(kalem.gam || ''), kategori: g.kategori || '', bilinmiyor: g.bilinmiyor };
+}
+// V12.32 İNDİRİM SINIRI: kalemler [{ kod, gam, urun, taban }] — taban = kampanya SONRASI, personel indirimi ÖNCESİ tutar.
+// Limit (TL) = Σ taban × (ürün > gam > kategori "Maks. indirim %" > genel limit) / 100. Sigorta/hizmet ve proje(❖) kalemleri sayılmaz.
+export function indirimLimitHesapla(ayar, kalemler) {
+  const L = (ayar && ayar.indirimLimit) || {}, genel = sayiya(L.genel != null ? L.genel : 5);
+  let limit = 0, taban = 0; const satirlar = [];
+  for (const k of kalemler || []) {
+    const t = Math.max(0, Number(k.taban) || 0); if (!(t > 0)) continue;
+    if (hizmetMi(k)) continue;
+    const s = kalemSinifi(ayar, k), yuzde = s.maxInd != null ? s.maxInd : genel;
+    taban += t; limit += t * yuzde / 100; satirlar.push({ urun: k.urun || k.kod || '', yuzde, taban: r2(t) });
+  }
+  return { aktif: L.aktif === true, limit: r2(limit), taban: r2(taban), satirlar, sureDk: Math.max(5, Number(L.sureDk) || 30) };
 }
 // V12.3: v:1 damgaları (V12.0–V12.2) gam→kategori hatasıyla damgalanmıştı (Aksesuar %0,7 vb.) → geçersiz sayılır, güncel ayarla yeniden hesaplanır
 export const damgaGecerli = d => (d && Number(d.v) >= 10 ? d : null);   // V12.4: v:3 = şelale dağıtımı · V12.7: v:6 = dış ödeme ❖ farkı da kampanya · v:5 = kampanya işareti ürün açıklamasından da okunur · V12.6c: v:4 = kampanya fiyatlı kalem (❖/✦/⌗/⎇) kendi fiyatıyla sayılır → eski damgalar yeniden hesaplanır

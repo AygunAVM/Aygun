@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.31-20261201-0959';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.31-20261201-0959';
+import * as P from './prim.js?v=V12.36-20261202-1214';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.36-20261202-1214';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -204,7 +204,7 @@ const _cekDahil = d => !!d.cekmeDahil || ((Number(d.fiyatCekme) || 0) > 0 && (Nu
 const indToplam = d => Math.max(0, (Number(d.personelInd) || 0) + (_cekDahil(d) ? 0 : Number(d.fiyatCekme) || 0));   // cekmeDahil: elle çekme zaten personelInd içinde
 const indKaynak = d => (d.personelInd > 0 && !(_cekDahil(d) && d.personelInd <= (Number(d.fiyatCekme) || 0)) ? 1 : 0) + (d.fiyatCekme > 0 ? 1 : 0);
 const indirimMetni = d => 'Liste <b>' + TL(d.listeToplam) + '</b> → ödenen <b>' + TL(d.odenenToplam) + '</b>';
-const IKON = { '🏦': '₺', '🛠': '↘', '🔻': '↘', '🏷': '❖', '🧾': '⇄', '📉': '▲', '⚪': '○', '❓': '?', '✏️': '✎' };   // V12.7: rozetlerde sade, kurumsal simgeler (iç anahtar emoji kalır: filtreler bunlara bakar)
+const IKON = { '🏦': '₺', '🎟': '⚑', '🛠': '↘', '🔻': '↘', '🏷': '❖', '🧾': '⇄', '📉': '▲', '⚪': '○', '❓': '?', '✏️': '✎' };   // V12.7: rozetlerde sade, kurumsal simgeler (iç anahtar emoji kalır: filtreler bunlara bakar)
 const rozetHtml = z => '<span class="pa2-roz r' + z[2] + (z[3] ? ' ' + z[3] : '') + '"><i>' + (IKON[z[0]] || z[0]) + '</i>' + esc(z[1]) + '</span>';
 const musteriAd = s => String((s && s.custName) || '').replace(/&amp;/g, '&');
 // Her satışın "sorun" işaretleri: [simge, kısa metin, ciddiyet]
@@ -237,6 +237,10 @@ function sorunlar(x, k) {
   try {   // V12.28: kredi destekli satışta personel kredi toplamını elle yazdıysa
     const sl = satisBul(x.saleNo), ed = sl && sl.fiyat && sl.fiyat.odeme && sl.fiyat.odeme.elleDestek;
     if (ed && ed.maliyet > 0) u.push(['🏦', 'Elle destek düzeltmesi · maliyet ≈ ' + TL(ed.maliyet), ed.asildi ? 2 : 0]);
+  } catch (_e) { /* yoksay */ }
+  try {   // V12.32: indirim sınırı — kodlu (bilgi) / kodsuz aşım (uyarı)
+    const sl2 = satisBul(x.saleNo), ide = sl2 && sl2.indirimDenetim;
+    if (ide && ide.asim > 0) u.push(['🎟', ide.kod ? 'İndirim kodu ' + ide.kod + ' · ' + TL(ide.asim) + ' aşım' + (ide.gerekce ? ' · ' + ide.gerekce : '') : 'İndirim sınırı aşıldı (kodsuz) · ' + TL(ide.asim), ide.kod ? 0 : 2]);
   } catch (_e) { /* yoksay */ }
   if (d.duzeltme) u.push(['✏️', 'Yönetici düzeltti', 0]);
   return u;
@@ -917,6 +921,28 @@ function ozArsivHtml() {
       + '<div style="display:flex;gap:8px"><button type="button" class="pa-btn gri" style="padding:6px 10px" data-pa-ekstra-geri="' + i + '">↩ Yeniden etkinleştir</button><button type="button" class="pa-btn gri" style="padding:6px 10px;color:#c0392b" data-pa-ekstra-sil="' + i + '">🗑 Kalıcı sil</button></div></div>'; }).join('')
     + '</details>';
 }
+// ── V12.32 İndirim kodu (yönetici üretir; personel satışta girer) ──
+async function indirimKodIslem(uret) {
+  const b = kopru(), el = $('pa-ik-sonuc'); if (!b || !el) return;
+  const sureDk = Math.max(5, sayi(taslak.indirimLimit && taslak.indirimLimit.sureDk) || 30);
+  try {
+    if (uret) {
+      const tutar = Math.round(sayi(($('pa-ik-tutar') || {}).value)), gerekce = String(($('pa-ik-gerekce') || {}).value || '').trim().slice(0, 140), kisi = String(($('pa-ik-kisi') || {}).value || '').trim().toLowerCase();
+      if (!(tutar > 0 && tutar <= 100000)) { el.innerHTML = '<span style="color:#c0392b">Ek indirim tutarını (₺) yazın.</span>'; return; }
+      if (kisi && !/^\S+@\S+\.\S+$/.test(kisi)) { el.innerHTML = '<span style="color:#c0392b">Personel e-postası geçersiz.</span>'; return; }
+      let kod = '', dene = 0;
+      while (!kod && dene++ < 8) { const k = String(100000 + Math.floor(Math.random() * 900000)); const sn = await b.getDoc(b.doc(b.db, 'indirimKodlari', k)); if (!sn.exists()) kod = k; }
+      if (!kod) throw new Error('Benzersiz kod üretilemedi, tekrar deneyin');
+      const t = Date.now();
+      await b.setDoc(b.doc(b.db, 'indirimKodlari', kod), { kod, tutar, gerekce, personel: kisi, olusturan: (kullanici() || {}).Email || '', t, bitis: t + sureDk * 60000, kullanildi: false });
+      el.innerHTML = '<div style="text-align:center;padding:12px;border-radius:14px;background:#f2f2f7"><div style="font-size:.8rem;color:#666">' + esc(TL2(tutar)) + ' ek indirim' + (kisi ? ' · ' + esc(kisi) : '') + ' · ' + sureDk + ' dk geçerli</div><div style="font-size:2rem;font-weight:800;letter-spacing:.25em;margin:6px 0">' + kod + '</div><button type="button" class="pa-btn gri" onclick="navigator.clipboard&&navigator.clipboard.writeText(\'' + kod + '\')">Kopyala</button></div>';
+    } else {
+      const sn = await b.getDocs(b.query(b.collection(b.db, 'indirimKodlari'), b.where('bitis', '>', Date.now()), b.limit(30)));
+      const l = sn.docs.map(x => x.data()).filter(x => !x.kullanildi).sort((p, q) => q.t - p.t);
+      el.innerHTML = l.length ? l.map(x => '<div style="padding:8px 0;border-bottom:1px solid rgba(0,0,0,.06);font-size:.84rem"><b style="letter-spacing:.15em">' + esc(x.kod) + '</b> · ' + esc(TL2(x.tutar)) + (x.personel ? ' · ' + esc(x.personel) : '') + (x.gerekce ? ' · ' + esc(x.gerekce) : '') + ' <span style="color:#888">· ' + Math.max(0, Math.round((x.bitis - Date.now()) / 60000)) + ' dk kaldı</span></div>').join('') : '<span style="color:#888">Aktif kod yok.</span>';
+    }
+  } catch (e) { el.innerHTML = '<span style="color:#c0392b">' + esc(e && e.message ? e.message : e) + '</span>'; }
+}
 function ayarHtml() {
   const T = taslak, urunGamlari = (() => { try { const l = (W._primBridge && W._primBridge.urunler && W._primBridge.urunler()) || []; const s = new Set(); l.forEach(p => { const k = Object.keys(p).find(x => P.norm(x).includes('gam')); if (k && p[k]) s.add(String(p[k]).trim()); }); return [...s]; } catch (_e) { return []; } })();
   const tanimsiz = urunGamlari.filter(g => !Object.keys(T.gamlar).some(x => P.norm(x) === P.norm(g)) && !Object.keys(T.gamKategori).some(x => P.norm(x) === P.norm(g) && T.gamKategori[x]) && !Object.keys(T.kategoriler).some(x => P.norm(x) === P.norm(g)) && P.norm(g) !== 'sigorta');
@@ -933,9 +959,20 @@ function ayarHtml() {
     + '<p class="pa-not">Ay içi hedef dağılımı (%): 1–10. gün · 11–20. gün · 21–son gün</p><div class="pa-sat" style="grid-template-columns:1fr 1fr 1fr">' + [0, 1, 2].map(i => gir(['donem', i, 'pay'], T.donem[i] ? T.donem[i].pay : '')).join('') + '</div></div>';
   h += baremHtml(T) + gorunumAyarHtml(T) + destekAyarHtml(T) + simulasyonHtml();
   const katAdlari = Object.keys(T.kategoriler), secKat = (yol, v) => '<select class="pa-giris" style="width:auto" data-pa-yol="' + esc(JSON.stringify(yol)) + '" data-pa-metin="1"><option value="">— kategori seçin —</option>' + katAdlari.map(c => '<option value="' + esc(c) + '"' + (c === v ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>';
+  h += '<div class="pa-kart"><h4>🎟️ İndirim sınırı ve yönetici kodu</h4><p class="pa-not">Personelin verdiği indirim (pazarlık, elle fiyat, alt indirim), <b>kampanya sonrası fiyata</b> göre aşağıdaki sınırı aşarsa satış, yönetici kodu girilmeden onaylanamaz. Sınır ürün/gam/kategori düzeyinde ayrı verilebilir (aşağıdaki tablolardaki <b>Maks. ind. %</b>); boş olanlar genel sınırı kullanır. Yöneticiler (admin) sınırsızdır.</p>'
+    + onoff(['indirimLimit', 'aktif'], T.indirimLimit && T.indirimLimit.aktif, '<b>İndirim sınırı açık</b>')
+    + onoff(['indirimLimit', 'adminDahil'], T.indirimLimit && T.indirimLimit.adminDahil, '<b>Admin de sınıra tabi olsun</b> (yalnız test için; kendi hesabınla denemek istersen aç, sonra kapat)')
+    + '<div class="pa-sat" style="grid-template-columns:1fr 90px"><span>Genel maks. indirim (%)</span>' + gir(['indirimLimit', 'genel'], T.indirimLimit && T.indirimLimit.genel) + '</div>'
+    + '<div class="pa-sat" style="grid-template-columns:1fr 90px"><span>Kod geçerlilik süresi (dk)</span>' + gir(['indirimLimit', 'sureDk'], T.indirimLimit && T.indirimLimit.sureDk) + '</div>'
+    + '<div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(0,0,0,.08)"><b>Kod üret</b><p class="pa-not">Kod, sınırın <b>üstüne</b> çıkılabilecek ek indirim tutarını (₺) verir. Tek kullanımlıktır, süre sonunda geçersiz olur.</p>'
+    + '<div class="pa-sat" style="grid-template-columns:1fr 110px"><span>Ek indirim tutarı (₺)</span><input class="pa-giris" id="pa-ik-tutar" inputmode="numeric" placeholder="310"></div>'
+    + '<div class="pa-sat" style="grid-template-columns:1fr"><input class="pa-giris" id="pa-ik-gerekce" placeholder="Gerekçe (örn. sadık müşteri)"></div>'
+    + '<div class="pa-sat" style="grid-template-columns:1fr"><input class="pa-giris" id="pa-ik-kisi" placeholder="Personel e-postası (boşsa herkes kullanabilir)"></div>'
+    + '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="pa-btn" id="pa-ik-uret">🎟️ Kod üret</button><button type="button" class="pa-btn gri" id="pa-ik-liste">Aktif kodları göster</button></div>'
+    + '<div id="pa-ik-sonuc" style="margin-top:10px"></div></div></div>';
   h += '<div class="pa-kart pa-kaydir"><h4>Kategori oranları</h4><p class="pa-not">Prim = KDV\'siz satış × oran. Oran <b>kategoriye</b> göre uygulanır (eski Excel ile aynı). <b>Nitelikli</b> kategoriler verimlilikte sayılır; <b>verimsiz</b> (IT/Elektronik) sayılmaz. KDV boşsa varsayılan kullanılır.</p>'
-    + '<table class="pa-tab"><thead><tr><th>Kategori</th><th>Grup</th><th>Oran %</th><th>KDV %</th></tr></thead><tbody>'
-    + katAdlari.map(c => { const x = T.kategoriler[c]; return '<tr><td>' + esc(c) + '</td><td><select class="pa-giris" style="width:auto" data-pa-yol="' + esc(JSON.stringify(['kategoriler', c, 'grup'])) + '" data-pa-metin="1"><option value="nitelikli"' + (x.grup !== 'verimsiz' ? ' selected' : '') + '>Nitelikli</option><option value="verimsiz"' + (x.grup === 'verimsiz' ? ' selected' : '') + '>Verimsiz</option></select></td><td style="width:70px">' + gir(['kategoriler', c, 'oran'], x.oran) + '</td><td style="width:60px">' + gir(['kategoriler', c, 'kdv'], x.kdv ?? '') + '</td></tr>'; }).join('')
+    + '<table class="pa-tab"><thead><tr><th>Kategori</th><th>Grup</th><th>Oran %</th><th>KDV %</th><th title="Personelin verebileceği en yüksek indirim (kampanya sonrası fiyata göre). Boşsa genel limit.">Maks. ind. %</th></tr></thead><tbody>'
+    + katAdlari.map(c => { const x = T.kategoriler[c]; return '<tr><td>' + esc(c) + '</td><td><select class="pa-giris" style="width:auto" data-pa-yol="' + esc(JSON.stringify(['kategoriler', c, 'grup'])) + '" data-pa-metin="1"><option value="nitelikli"' + (x.grup !== 'verimsiz' ? ' selected' : '') + '>Nitelikli</option><option value="verimsiz"' + (x.grup === 'verimsiz' ? ' selected' : '') + '>Verimsiz</option></select></td><td style="width:70px">' + gir(['kategoriler', c, 'oran'], x.oran) + '</td><td style="width:60px">' + gir(['kategoriler', c, 'kdv'], x.kdv ?? '') + '</td><td style="width:70px">' + gir(['kategoriler', c, 'maxInd'], x.maxInd ?? '') + '</td></tr>'; }).join('')
     + '</tbody></table></div>';
   h += '<div class="pa-kart pa-kaydir"><h4>Ürün gamı → kategori</h4><p class="pa-not">Üründe yazan <b>Ürün Gamı</b> (Blender, Ütü, Tv…) hangi kategoriye giriyor. Yeni bir gam gelirse aşağıdaki düğmeyle ekleyip kategorisini seçin; seçilmezse "tanımsız" uyarısı çıkar.</p>'
     + (tanimsiz.length ? '<div class="pa-uyari">Ürün listesinde olup kategorisi olmayan gamlar: ' + tanimsiz.map(g => '<button type="button" class="pa-btn gri" style="padding:4px 10px;margin:2px" data-pa-gam-ekle="' + esc(g) + '">＋ ' + esc(g) + '</button>').join('') + (tanimsiz.length > 1 ? '<div style="margin-top:6px"><button type="button" class="pa-btn" data-pa-gam-hepsi="' + esc(JSON.stringify(tanimsiz)) + '">＋ Hepsini listeye ekle (' + tanimsiz.length + ')</button></div>' : '') + '</div>' : '')
@@ -943,7 +980,7 @@ function ayarHtml() {
     + Object.keys(T.gamKategori).sort((a, b) => a.localeCompare(b, 'tr')).map(g => '<tr><td>' + esc(g) + '</td><td>' + secKat(['gamKategori', g], T.gamKategori[g]) + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-gam-sil="' + esc(g) + '">✕</button></td></tr>').join('')
     + '</tbody></table><div class="pa-sat" style="grid-template-columns:1fr auto;margin-top:8px"><input class="pa-giris" id="pa-gam-yeni" placeholder="Yeni gam adı"><button type="button" class="pa-btn" id="pa-gam-yeni-ekle">＋ Gam ekle</button></div>'
     + '<p class="pa-not" style="margin-top:10px"><b>Toplu yükleme:</b> Excel\'den iki sütunu (Gam, Kategori) kopyalayıp aşağı yapıştırın; her satır "Gam ⇥ Kategori" olmalı (sekme, ; veya = ayracı olur). Kategori adı yukarıdaki kategorilerden biriyle aynı olmalı.</p><textarea class="pa-giris" id="pa-gam-toplu" rows="5" placeholder="Blender;Küçük Ev Aletleri&#10;Tv;Elektronik" style="width:100%"></textarea><div style="margin-top:6px"><button type="button" class="pa-btn" id="pa-gam-toplu-btn">⬆ Toplu işle</button></div>'
-    + (Object.keys(T.gamlar).length ? '<p class="pa-not">Gama özel istisnalar (kategori oranını ezer):</p><table class="pa-tab"><tbody>' + Object.keys(T.gamlar).map(g => '<tr><td>' + esc(g) + '</td><td style="width:70px">' + gir(['gamlar', g, 'oran'], T.gamlar[g].oran) + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-gamozel-sil="' + esc(g) + '">✕</button></td></tr>').join('') + '</tbody></table>' : '')
+    + (Object.keys(T.gamlar).length ? '<p class="pa-not">Gama özel istisnalar (kategori oranını ezer) — sütunlar: oran %, maks. indirim %:</p><table class="pa-tab"><tbody>' + Object.keys(T.gamlar).map(g => '<tr><td>' + esc(g) + '</td><td style="width:70px">' + gir(['gamlar', g, 'oran'], T.gamlar[g].oran) + '</td><td style="width:70px" title="Maks. indirim %">' + gir(['gamlar', g, 'maxInd'], T.gamlar[g].maxInd ?? '') + '</td><td><button type="button" class="pa-btn gri" style="padding:4px 9px" data-pa-gamozel-sil="' + esc(g) + '">✕</button></td></tr>').join('') + '</tbody></table>' : '')
     + '<p class="pa-not">Hiç tanımı bulunamayan ürünler için varsayılan oran:</p><div class="pa-sat" style="grid-template-columns:1fr 70px 1fr 70px"><span>Nitelikli %</span>' + gir(['grupOran', 'nitelikli'], T.grupOran.nitelikli) + '<span>Verimsiz %</span>' + gir(['grupOran', 'verimsiz'], T.grupOran.verimsiz) + '</div></div>';
   h += '<div class="pa-kart"><h4>Sigorta / kasko / hizmet</h4><p class="pa-not">SC+ sigorta gibi hizmetler <b>nitelikli</b> sayılır. Prim: oran (%) <b>veya</b> sabit tutar (₺ / adet; sabit doluysa o kullanılır). Girilmezse sigorta primi 0 olur.</p>'
     + '<div class="pa-sat" style="grid-template-columns:1fr 90px"><span>Oran (%)</span>' + gir(['sigorta', 'oran'], T.sigorta.oran) + '</div><div class="pa-sat" style="grid-template-columns:1fr 90px"><span>Sabit tutar (₺ / adet)</span>' + gir(['sigorta', 'sabit'], T.sigorta.sabit) + '</div><div class="pa-sat" style="grid-template-columns:1fr 90px"><span>KDV (%)</span>' + gir(['sigorta', 'kdv'], T.sigorta.kdv) + '</div></div>';
@@ -997,12 +1034,13 @@ function ayarTemizle(T) {
   o.puanKatsayisi = sayi(T.puanKatsayisi) > 0 ? sayi(T.puanKatsayisi) : 0.1;
   const G = T.gorunum || {}; o.gorunum = { acik: G.acik !== false, tavan: kisit(G.tavan, 0, 100), olumlu: G.olumlu === true, bonusTavan: kisit(G.bonusTavan, 0, 100) };
   const bit = [10, 20, 31]; o.donem = [0, 1, 2].map(i => ({ bitis: bit[i], pay: sayi(T.donem[i] && T.donem[i].pay) }));
-  o.gamlar = {}; Object.keys(T.gamlar).forEach(g => { const n = String(g).trim(); if (!n) return; const x = T.gamlar[g]; o.gamlar[n] = { grup: x.grup === 'verimsiz' ? 'verimsiz' : 'nitelikli', oran: sayi(x.oran), ...(String(x.kdv ?? '').trim() !== '' ? { kdv: sayi(x.kdv) } : {}), ...(x.kume ? { kume: x.kume } : {}) }; });
+  o.gamlar = {}; Object.keys(T.gamlar).forEach(g => { const n = String(g).trim(); if (!n) return; const x = T.gamlar[g]; o.gamlar[n] = { grup: x.grup === 'verimsiz' ? 'verimsiz' : 'nitelikli', oran: sayi(x.oran), ...(String(x.kdv ?? '').trim() !== '' ? { kdv: sayi(x.kdv) } : {}), ...(String(x.maxInd ?? '').trim() !== '' ? { maxInd: sayi(x.maxInd) } : {}), ...(x.kume ? { kume: x.kume } : {}) }; });
   const DE = T.destek || {}; o.destek = { aktif: DE.aktif === true, min: kisit(DE.min, 0, 300), max: kisit(DE.max, 0, 300), anketAgirlik: kisit(DE.anketAgirlik, 0, 100), liste: (destekListesi && destekListesi.length ? destekListesi : (DE.liste || [])).map(x => ({ email: x.email, ad: x.ad })) };   // personel anketi için destek kişi listesi (personel kullanıcı listesini okuyamaz)
   o.surum = 2;
-  o.kategoriler = {}; Object.keys(T.kategoriler).forEach(c => { const x = T.kategoriler[c]; o.kategoriler[c] = { grup: x.grup === 'verimsiz' ? 'verimsiz' : 'nitelikli', oran: sayi(x.oran), ...(String(x.kdv ?? '').trim() !== '' ? { kdv: sayi(x.kdv) } : {}), ...(x.kume ? { kume: x.kume } : {}) }; });
+  o.kategoriler = {}; Object.keys(T.kategoriler).forEach(c => { const x = T.kategoriler[c]; o.kategoriler[c] = { grup: x.grup === 'verimsiz' ? 'verimsiz' : 'nitelikli', oran: sayi(x.oran), ...(String(x.kdv ?? '').trim() !== '' ? { kdv: sayi(x.kdv) } : {}), ...(String(x.maxInd ?? '').trim() !== '' ? { maxInd: sayi(x.maxInd) } : {}), ...(x.kume ? { kume: x.kume } : {}) }; });
   o.gamKategori = {}; Object.keys(T.gamKategori).forEach(g => { const n = String(g).trim(); if (n) o.gamKategori[n] = String(T.gamKategori[g] || ''); });
   o.grupOran = { nitelikli: sayi(T.grupOran.nitelikli), verimsiz: sayi(T.grupOran.verimsiz) };
+  o.indirimLimit = { aktif: !!(T.indirimLimit && T.indirimLimit.aktif), genel: sayi(T.indirimLimit && T.indirimLimit.genel), sureDk: Math.max(5, sayi(T.indirimLimit && T.indirimLimit.sureDk) || 30), adminDahil: !!(T.indirimLimit && T.indirimLimit.adminDahil) };
   o.sigorta = { oran: sayi(T.sigorta.oran), sabit: sayi(T.sigorta.sabit), kdv: sayi(T.sigorta.kdv) || o.kdv };
   o.urunler = {}; Object.keys(T.urunler).forEach(k => { const x = T.urunler[k], t = {}; if (String(x.oran ?? '').trim() !== '') t.oran = sayi(x.oran); if (String(x.kdv ?? '').trim() !== '') t.kdv = sayi(x.kdv); if (k.trim()) o.urunler[k.trim()] = t; });
   o.ekstra = T.ekstra.filter(e => String(e.kod || '').trim()).map((e, i) => ({ id: e.id || ('e' + Date.now().toString(36) + i), kod: String(e.kod).trim(), ad: String(e.ad || '').trim(), tutar: sayi(e.tutar), bas: e.bas || '', bit: e.bit || '', aktif: e.aktif !== false, mod: e.mod === 'tekil' ? 'tekil' : 'ek', ...(e.arsiv === true ? { arsiv: true } : {}) }));
@@ -1110,6 +1148,7 @@ function olayBagla() {
     if (d.paSigGit) { acikKisi = d.paSigGit; alt = 'hesap'; yeniden(); const e2 = document.querySelector('.pa2-kisi.acik'); if (e2 && e2.scrollIntoView) e2.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (d.paUrunsec !== undefined) return urunSecAc(Number(d.paUrunsec));
     if (t.id === 'pa-ekstra-ekle') { taslak.ekstra.push({ kod: '', ad: '', tutar: '', bas: P.gunStr(Date.now()), bit: '', aktif: true, mod: 'ek' }); return yeniden(); }
+    if (t.id === 'pa-ik-uret' || t.id === 'pa-ik-liste') return indirimKodIslem(t.id === 'pa-ik-uret');
     if (d.paEkstraArsiv !== undefined) { const e = taslak.ekstra[Number(d.paEkstraArsiv)]; if (e) { const bg = P.gunStr(Date.now()); e.arsiv = true; if (!e.bit || e.bit > bg) e.bit = bg; } mesaj = 'Arşive alındı (bugün bitti). Kalıcı olması için en alttan "Ayarları kaydet".'; return yeniden(); }
     if (d.paEkstraGeri !== undefined) { const e = taslak.ekstra[Number(d.paEkstraGeri)]; if (e) { delete e.arsiv; e.aktif = true; if (e.bit && e.bit < P.gunStr(Date.now())) e.bit = ''; } mesaj = 'Yeniden etkinleştirildi — bitiş tarihini kontrol edin.'; return yeniden(); }
     if (d.paEkstraSil !== undefined) { if (!confirm('Bu özel prim KALICI silinsin mi?\n\nBu tarih aralığında teslim edilmiş satışların hesabı da değişir (özel puanlar düşer). Genelde "Arşive al" yeterlidir.')) return; taslak.ekstra.splice(Number(d.paEkstraSil), 1); return yeniden(); }

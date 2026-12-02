@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.31-20261201-0959';
+const APP_BUILD_VERSION = 'V12.36-20261202-1214';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -1567,6 +1567,88 @@ function _kapanisBtnGuncelle() {
 window._kapanisBtnGuncelle = _kapanisBtnGuncelle;
 if (!window._kapanisBtnTimer) { window._kapanisBtnTimer = setInterval(() => { try { _kapanisBtnGuncelle(); } catch (_e) { /* yoksay */ } }, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) { try { _kapanisBtnGuncelle(); } catch (_e) { /* yoksay */ } } }); }
 
+// ── V12.32 İNDİRİM SINIRI ──────────────────────────────────────────────────
+// Dönüş: null (kontrol uygulanmadı) | { limit, ind, asim, ... } (denetim kaydı) | false (personel vazgeçti)
+function _indirimDurum(sepet, fiyat) {   // → null (kural uygulanmaz) | { L, den }
+  const PR = window.Prim; if (!PR || !PR.indirimLimit) return null;
+  const ad = (PR.ayar && PR.ayar() && PR.ayar().indirimLimit) || {};
+  if (isAdmin() && ad.adminDahil !== true) return null;   // admin muaf (ayarda "Admin de sınıra tabi" açılırsa test edilebilir)
+  const kal = (sepet || []).filter(u => u._projeNakit === undefined && !u._sigorta && !u._hizmet).map(u => {
+    const liste = Number(u.nakit || u.fiyat || 0) || 0, camp = Math.min(Math.max(0, Number(u._campDisc) || 0), liste);
+    return { kod: u.kod, gam: u.gam, urun: u.urun, taban: liste - camp };
+  });
+  const L = PR.indirimLimit(kal); if (!L.aktif) return null;
+  const ind = Math.round(Number(fiyat && fiyat.personelInisiyatifiIndirim) || 0), limit = Math.round(L.limit), asim = Math.max(0, ind - limit);
+  return { L, den: { limit, ind, asim, taban: Math.round(L.taban) } };
+}
+async function _indirimSinirKontrol(sepet, fiyat) {
+  const PR = window.Prim; if (!PR || !PR.indirimLimit) return null;
+  try { await PR.ayarYukle(false); } catch (_e) { /* önbellek */ }
+  const d = _indirimDurum(sepet, fiyat); if (!d) return null;
+  if (d.den.asim <= 0) return d.den;
+  const k = await _indirimKodSor(d.L, d.den);
+  if (!k) return false;
+  return { ...d.den, kod: k.kod, kodTutar: k.tutar, onaylayan: k.olusturan || '', gerekce: k.gerekce || '' };
+}
+// Canlı uyarı: sepette elle fiyat düzeltme, alt indirim veya Abaküs "Anlaşılan tutar" ile sınır aşılırsa ekranda şerit çıkar (satışta yine kod istenir)
+function _indirimCanliGuncelle() {
+  let sr = document.getElementById('ind-canli');
+  try {
+    if (document.hidden || !currentUser || !Array.isArray(basket) || !basket.length || !window.Prim) { if (sr) sr.style.display = 'none'; return; }
+    if (!window._indirimAyarYuk) { window._indirimAyarYuk = 1; try { window.Prim.ayarYukle(false).catch(() => {}); } catch (_e) { /* yoksay */ } }
+    const _dh = disHesap(), ek = abakusSelection ? (abakusSelection.ekIndirim || 0) : (window._nakitEkIndirim || parseFloat(document.getElementById('ab-ek-indirim')?.value || '0') || 0);
+    const fb = fiyatBlokOlustur(basket, abakusSelection, { ek: _abOdemeEk(abakusSelection), netNakit: Math.max(0, _dh.magaza - ek), toplamIndirim: _dh.itemDisc + _dh.altIndirim, ekIndirim: ek, pazarlikNotu: '', odemeMetni: '', dis: _dh });
+    const d = _indirimDurum(basket, fb);
+    if (!d || d.den.asim <= 0) { if (sr) sr.style.display = 'none'; window._indSonAsim = 0; return; }
+    const _as = Math.round(d.den.asim);
+    if (window._indSonAsim === _as) return;
+    window._indSonAsim = _as;
+    if (!sr) { sr = document.createElement('div'); sr.id = 'ind-canli'; sr.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 8px);max-width:92vw;z-index:9500;pointer-events:none;background:rgba(43,18,16,.94);color:#fff;border:1px solid #e0554a;border-radius:999px;padding:6px 14px;font-size:.76rem;line-height:1.3;box-shadow:0 4px 14px rgba(0,0,0,.3);white-space:nowrap'; document.body.appendChild(sr); }
+    const f = n => Math.round(n).toLocaleString('tr-TR') + ' ₺';
+    sr.innerHTML = '🔒 İndirim sınırı aşıldı · aşım <b style="color:#ff8f86">' + f(d.den.asim) + '</b> · onayda kod istenir';
+    sr.style.display = 'block';
+    clearTimeout(window._indGizle); window._indGizle = setTimeout(() => { const x = document.getElementById('ind-canli'); if (x) x.style.display = 'none'; }, 5000);
+  } catch (_e) { if (sr) sr.style.display = 'none'; }
+}
+if (!window._indirimCanliTimer) window._indirimCanliTimer = setInterval(_indirimCanliGuncelle, 1200);
+function _indirimKodSor(L, den) {
+  return new Promise(resolve => {
+    const yuzde = L.taban > 0 ? (den.ind / L.taban * 100) : 0, izinli = L.taban > 0 ? (den.limit / L.taban * 100) : 0;
+    const f = n => Math.round(n).toLocaleString('tr-TR') + ' ₺';
+    const ov = document.createElement('div'); ov.id = 'ind-kod-ov';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:18px;padding:18px;max-width:380px;width:100%;max-height:92vh;overflow:auto;font-family:inherit">'
+      + '<div style="font-size:1.05rem;font-weight:800;margin-bottom:8px">🔒 İndirim sınırı aşıldı</div>'
+      + '<div style="background:#fff4f2;border:1px solid #f3c9c2;border-radius:12px;padding:10px;font-size:.9rem;line-height:1.5">Verdiğiniz indirim: <b>' + f(den.ind) + '</b> (%' + yuzde.toFixed(1).replace('.', ',') + ')<br>İzin verilen: <b>' + f(den.limit) + '</b> (%' + izinli.toFixed(1).replace('.', ',') + ')<br>Aşım: <b style="color:#c0392b">' + f(den.asim) + '</b></div>'
+      + '<ol style="margin:12px 0 10px 18px;padding:0;font-size:.88rem;line-height:1.6"><li>Yöneticiye ulaşın (yüz yüze veya telefonla).</li><li>Yönetici <b>Admin → Prim → Ayarlar → Kod üret</b> ile en az <b>' + f(den.asim) + '</b> ek indirim için kod üretir.</li><li>Kodu aşağıya yazın.</li></ol>'
+      + '<input id="ind-kod-in" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" style="width:100%;box-sizing:border-box;padding:13px;font-size:1.3rem;letter-spacing:.3em;text-align:center;border:1px solid #ccc;border-radius:12px">'
+      + '<div id="ind-kod-hata" style="color:#c0392b;font-size:.84rem;min-height:20px;margin-top:6px"></div>'
+      + '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" id="ind-kod-vaz" style="flex:1;padding:12px;border:1px solid #ccc;border-radius:12px;background:#fff">İndirimi düzenle</button><button type="button" id="ind-kod-ok" style="flex:1;padding:12px;border:0;border-radius:12px;background:#1C1C1E;color:#fff;font-weight:700">Kodu doğrula</button></div></div>';
+    document.body.appendChild(ov);
+    const hata = m => { const e = ov.querySelector('#ind-kod-hata'); if (e) e.textContent = m; };
+    const kapat = v => { ov.remove(); resolve(v); };
+    ov.querySelector('#ind-kod-vaz').onclick = () => kapat(null);
+    const ok = ov.querySelector('#ind-kod-ok');
+    ok.onclick = async () => {
+      const kod = String(ov.querySelector('#ind-kod-in').value || '').replace(/\D/g, '');
+      if (kod.length !== 6) return hata('6 haneli kodu yazın.');
+      ok.disabled = true; hata('');
+      try {
+        const ref = doc(_db, 'indirimKodlari', kod), sn = await getDoc(ref);
+        if (!sn.exists()) { ok.disabled = false; return hata('Kod bulunamadı.'); }
+        const k = sn.data(), em = String(currentUser?.Email || '').toLowerCase();
+        if (k.kullanildi) { ok.disabled = false; return hata('Bu kod daha önce kullanılmış.'); }
+        if (Date.now() > Number(k.bitis)) { ok.disabled = false; return hata('Kodun süresi dolmuş. Yeni kod isteyin.'); }
+        if (k.personel && String(k.personel).toLowerCase() !== em) { ok.disabled = false; return hata('Bu kod başka bir personel için üretilmiş.'); }
+        if (Number(k.tutar) + 1 < den.asim) { ok.disabled = false; return hata('Kod ' + f(k.tutar) + ' ek indirim veriyor; aşım ' + f(den.asim) + '. Yeni kod isteyin veya indirimi azaltın.'); }
+        await updateDoc(ref, { kullanildi: true, kullanan: em, kullanimT: Date.now() });
+        kapat({ kod, tutar: Number(k.tutar), olusturan: k.olusturan || '', gerekce: k.gerekce || '' });
+      } catch (e) { ok.disabled = false; hata('Doğrulanamadı: ' + (e && e.message ? e.message : e)); }
+    };
+    setTimeout(() => { const i = ov.querySelector('#ind-kod-in'); if (i) i.focus(); }, 50);
+  });
+}
+
 async function showApp() {
   try { if (window.Magaza) window.Magaza.baslat(); } catch(_e) {}   // V11.23: mağaza/depo seçimi
   document.getElementById('login-screen').style.display = 'none';
@@ -1594,7 +1676,11 @@ async function showApp() {
 
   // Stok filtresi: HERKESe görünür
   const tabStokBtn = document.getElementById('tab-btn-stok');
-  if (tabStokBtn) { tabStokBtn.style.display = 'flex'; tabStokBtn.id = 'stock-filter-btn'; }
+  if (tabStokBtn) {
+    tabStokBtn.style.display = 'flex';
+    if (isAdmin()) { tabStokBtn.setAttribute('onclick', 'adminKodAc()'); tabStokBtn.title = 'İndirim kodu üret'; const ic2 = tabStokBtn.querySelector('.tab-icon'), lb2 = tabStokBtn.querySelector('.tab-label'); if (ic2) ic2.textContent = '🎟'; if (lb2) lb2.textContent = 'Kod'; }
+    else tabStokBtn.id = 'stock-filter-btn';
+  }
 
   // Performansım: sadece satis ve destek rollerine görünür
   const tabMyStatsBtn = document.getElementById('tab-btn-mystats');
@@ -2670,6 +2756,7 @@ function toggleZeroStock() {
       ? '<span style="position:relative">📦<span style="position:absolute;top:-4px;right:-4px;width:10px;height:10px;background:#22c55e;border-radius:50%;border:2px solid #fff"></span></span>'
       : '<span style="position:relative">📦<span style="position:absolute;top:-4px;right:-4px;width:10px;height:10px;background:#ef4444;border-radius:50%;border:2px solid #fff"></span></span>';
   }
+  { const ab = document.getElementById('admin-stok-btn'); if (ab) ab.textContent = showZeroStock ? '📦 Sıfır stok: GÖSTER' : '📦 Sıfır stok: gizli'; }
   filterData();
 }
 
@@ -4956,6 +5043,7 @@ async function openAbakus() {
   const _nakitRow = document.getElementById('ab-nakit-row');
   const _pesinBox = document.getElementById('ab-pesin-box');
   if (_kartRow)  _kartRow.style.display  = 'flex';
+  { const _mk = document.getElementById('ab-manuel-kutu'); if (_mk) _mk.style.display = ''; }
   if (_krediRow) _krediRow.style.display = 'none';
   if (_nakitRow) _nakitRow.style.display = 'none';
   if (_pesinBox) _pesinBox.style.display = '';
@@ -5041,6 +5129,7 @@ function switchAbakusTab(tab) {
   const nakitRow = document.getElementById('ab-nakit-row');
   const pesinBox = document.getElementById('ab-pesin-box');
   if (kartRow)  kartRow.style.display  = tab === 'kart'  ? 'flex' : 'none';
+  { const _mk = document.getElementById('ab-manuel-kutu'); if (_mk) _mk.style.display = tab === 'kart' ? '' : 'none'; }
   if (krediRow) krediRow.style.display = tab === 'kredi' ? 'flex' : 'none';
   if (nakitRow) nakitRow.style.display = tab === 'nakit' ? 'flex' : 'none';
   if (pesinBox) pesinBox.style.display = '';   // V11.64: Nakit/EFT sekmesinde de peşin (karma ödeme) kutusu var
@@ -5062,6 +5151,7 @@ function buildAbakusKartlar() {
   });
   const ks = document.getElementById('ab-kart');
   if (ks) ks.innerHTML = kartlar.map(k => `<option value="${k}">${k}</option>`).join('');
+  _abKartChipYaz();
 
   // ── Kredi kurum chip'leri ──
   const krediKartlar = [];
@@ -6263,7 +6353,8 @@ function tahPanelYaz(nakitTam, kalan, uyari) {
       + '<div class="sk-giris"><span class="sk-pre">TR</span><input id="sk-kod" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="17" placeholder="261116-55397249" value="' + _bEsc(kod.replace(/^TR/, '')) + '" oninput="skKodGir(this)"></div>'
       + '<div class="sk-alt">Örnek: TR261116-55397249 · Numara girilirse satış <b>Samsung faturalı</b> olarak işaretlenir ve sevkiyat/PDF\'te görünür.</div></div>';
   }
-  h += '<button type="button" class="tah-ekle' + (var_ ? ' dolu' : '') + '" onclick="tahEkle()">＋ Tahsilat ekle' + (var_ ? '' : ' <small>(nakit · EFT · 3P)</small>') + '</button>';
+  { const kl = Math.max(0, Math.round(Number(window._abKalanNakit) || 0)), kt = kl > 0 ? '<small>' + fmtK(kl) + '</small>' : '';
+    h += '<div class="tah-hizli"><button type="button" class="n" onclick="tahHizli(\'Nakit\')">Nakit' + kt + '</button><button type="button" onclick="tahHizli(\'EFT\')">EFT' + kt + '</button><button type="button" onclick="tahEkle(\'3P\')">3P<small>formlu</small></button><button type="button" onclick="tahHizli(\'Teslimde\')">Teslimde' + kt + '</button></div>'; }
   if (var_ && nakitTam != null && kalan < -0.5) h += '<div class="tah-kalan asim"><span>Tahsilat sepeti aşıyor</span><b>' + fmtK(Math.abs(kalan)) + '</b></div>';
   if (uyari) h += '<div class="tah-uyari">' + _bEsc(uyari) + '</div>';
   el.innerHTML = h;
@@ -6278,6 +6369,61 @@ function skKodGir(inp) {
 }
 window.skKodGir = skKodGir;
 function tahSil(id) { window._abTah = (window._abTah || []).filter(r => r.id !== id); abakusSelection = null; _abKaydirKoru(() => calcAbakus()); }
+// Tek dokunuş: kalan tutarın tamamı seçilen yönteme yazılır (kısmi/karma ödemede satıra dokunup tutarı düzeltin). Kalan yoksa / EFT'de hesap belli değilse form açılır
+// Admin alt bar: hızlı indirim kodu (Admin → Prim → Ayarlar'a gitmeden)
+async function adminKodAc() {
+  if (!isAdmin()) return;
+  document.getElementById('kod-sheet')?.remove();
+  const sureDk = Math.max(5, Number((window.Prim && window.Prim.ayar && window.Prim.ayar() && window.Prim.ayar().indirimLimit && window.Prim.ayar().indirimLimit.sureDk)) || 30);
+  const ov = document.createElement('div'); ov.id = 'kod-sheet';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center';
+  const cp = [100, 250, 500, 1000];
+  ov.innerHTML = '<div style="background:#fff;color:#111;width:100%;max-width:480px;border-radius:24px 24px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom,0px) + 18px);font-family:inherit">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:1.1rem">🎟 İndirim kodu</b><button type="button" id="ks-x" style="border:0;background:#f2f2f7;border-radius:10px;width:34px;height:34px;font-size:1rem">✕</button></div>'
+    + '<div style="font-size:.78rem;color:#777;margin:2px 0 12px">Ek indirim tutarı seçin · ' + sureDk + ' dk geçerli · tek kullanımlık</div>'
+    + '<div id="ks-chips" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">' + cp.map(v => '<button type="button" data-v="' + v + '" style="padding:12px 0;border:1.5px solid #ddd;border-radius:14px;background:#fff;font:800 .95rem inherit;font-family:inherit">' + v + ' ₺</button>').join('') + '</div>'
+    + '<input id="ks-tut" inputmode="numeric" placeholder="veya tutar yazın (₺)" style="width:100%;box-sizing:border-box;margin-top:10px;padding:13px;font-size:1.05rem;border:1px solid #ddd;border-radius:14px">'
+    + '<input id="ks-ger" maxlength="140" placeholder="Gerekçe (örn. rakip fiyatı, sadık müşteri)" style="width:100%;box-sizing:border-box;margin-top:8px;padding:13px;font-size:.95rem;border:1px solid #ddd;border-radius:14px">'
+    + '<div id="ks-son" style="min-height:22px;margin-top:10px;text-align:center"></div>'
+    + '<button type="button" id="ks-uret" style="width:100%;padding:15px;border:0;border-radius:16px;background:#1C1C1E;color:#fff;font:800 1rem inherit;font-family:inherit">Kod üret</button></div>';
+  document.body.appendChild(ov);
+  const q = s => ov.querySelector(s), tut = q('#ks-tut'), son = q('#ks-son');
+  q('#ks-x').onclick = () => ov.remove(); ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
+  q('#ks-chips').onclick = e => { const b = e.target.closest('button[data-v]'); if (!b) return; tut.value = b.dataset.v; q('#ks-chips').querySelectorAll('button').forEach(x => x.style.borderColor = x === b ? '#1C1C1E' : '#ddd'); };
+  q('#ks-uret').onclick = async () => {
+    const tutar = Math.round(parseFloat(String(tut.value).replace(/\./g, '').replace(',', '.')) || 0), ger = q('#ks-ger').value.trim().slice(0, 140);
+    if (!(tutar > 0 && tutar <= 100000)) { son.innerHTML = '<span style="color:#c0392b">Tutarı seçin veya yazın.</span>'; return; }
+    const btn = q('#ks-uret'); btn.disabled = true; btn.textContent = '…';
+    try {
+      let kod = '', dene = 0;
+      while (!kod && dene++ < 8) { const k = String(100000 + Math.floor(Math.random() * 900000)); const sn = await getDoc(doc(_db, 'indirimKodlari', k)); if (!sn.exists()) kod = k; }
+      if (!kod) throw new Error('Kod üretilemedi, tekrar deneyin');
+      const t = Date.now();
+      await setDoc(doc(_db, 'indirimKodlari', kod), { kod, tutar, gerekce: ger, personel: '', olusturan: (currentUser && currentUser.Email) || '', t, bitis: t + sureDk * 60000, kullanildi: false });
+      son.innerHTML = '<div style="font-size:2.2rem;font-weight:800;letter-spacing:.28em;padding:6px 0">' + kod + '</div><div style="font-size:.78rem;color:#777">' + tutar.toLocaleString('tr-TR') + ' ₺ ek indirim · ' + sureDk + ' dk · tek kullanım</div>';
+      btn.disabled = false; btn.textContent = 'Kodu kopyala'; btn.onclick = async () => { try { await navigator.clipboard.writeText(kod); btn.textContent = '✓ Kopyalandı'; } catch (_e) { btn.textContent = 'Kodu elle yazın'; } };
+    } catch (e) { son.innerHTML = '<span style="color:#c0392b">' + String(e && e.message || e).replace(/</g, '') + '</span>'; btn.disabled = false; btn.textContent = 'Kod üret'; }
+  };
+}
+function _abKartChipYaz() {
+  const ks = document.getElementById('ab-kart'), c = document.getElementById('ab-kart-chips'); if (!ks || !c) return;
+  c.innerHTML = Array.from(ks.options).map(o => '<button type="button" class="ab-kc" data-k="' + _bEsc(o.value) + '">' + _bEsc(o.value) + '</button>').join('');
+  c.onclick = e => { const b = e.target.closest('.ab-kc'); if (!b) return; ks.value = b.dataset.k; calcAbakus(); };
+  _abKartChipSenk();
+}
+function _abKartChipSenk() {
+  const ks = document.getElementById('ab-kart'), c = document.getElementById('ab-kart-chips'); if (!ks || !c) return;
+  c.querySelectorAll('.ab-kc').forEach(b => b.classList.toggle('on', b.dataset.k === ks.value));
+}
+function tahHizli(tip) {
+  const kl = Math.max(0, Math.round(Number(window._abKalanNakit) || 0));
+  let banka = null;
+  if (tip === 'EFT') { const b = _abBankaVarsayilan(); if (b) banka = { id: b.id, ad: b.ad, iban: b.iban }; }
+  if (!(kl > 0) || (tip === 'EFT' && !banka)) { tahEkle(tip); return; }
+  (window._abTah = window._abTah || []).push({ id: _tahId(), tip, tutar: _abKurus(kl), gerekce: '', ...(banka ? { banka } : {}) });
+  abakusSelection = null; _abKaydirKoru(() => calcAbakus());
+  try { window.showToast && window.showToast(tip + ' ' + fmtK(kl) + ' eklendi · değiştirmek için satıra dokunun'); } catch (_e) { /* yoksay */ }
+}
 async function tahEkle(tip) { const r = await tahForm(null, tip); if (!r) return; (window._abTah = window._abTah || []).push(r); abakusSelection = null; _abKaydirKoru(() => calcAbakus()); }
 async function tahDuzenle(id) {
   const m = (window._abTah || []).find(r => r.id === id); if (!m) return;
@@ -6441,6 +6587,7 @@ function calcAbakus() {
   // ── Kart sekmesi ──────────────────────────────────────────────
   const ks = document.getElementById('ab-kart');
   if (!ks) return;
+  _abKartChipSenk();
   const secKart = ks.value;
   const maxT = KART_MAX_TAKSIT[secKart] || 9;
   const zRows = allRates.filter(r => r.Kart === secKart && !_ucPSatirMi(r) && (r.Tip || '').toLowerCase() !== 'kredi');   // V11.88: Tip=3P satırları (3P komisyon oranları) kart listesine girmez
@@ -7863,6 +8010,14 @@ async function _finalizeAksiyonIc() {
     const _samsungKod = String(window._abSamsungKod || '').trim().toLocaleUpperCase('en-US');
     const _samsungFatura = /^TR\d{4,}/.test(_samsungKod);
     const _satisNokta = (svk && svk.veri && svk.veri.nokta) || _abNokta();   // V11.65: mağaza harfi için satış noktası
+    // V12.32: personel indirim sınırı — aşılırsa yönetici kodu gerekir (admin muaf; ayar kapalıysa / okunamazsa satış engellenmez)
+    let _indirimDenetim = null;
+    try {
+      const _fb0 = fiyatBlokOlustur(basket, abakusSelection, { ek: _abOdemeEk(abakusSelection), netNakit: nakitTahsilat, toplamIndirim, ekIndirim: _ekIndirimF, pazarlikNotu: _pazarlikNotuF, odemeMetni: odText, dis: _dh });
+      const _ik = await _indirimSinirKontrol(basket, _fb0);
+      if (_ik === false) return;   // personel vazgeçti → indirimi düzenlesin
+      _indirimDenetim = _ik;
+    } catch (_e) { console.warn('indirim sınırı kontrolü:', _e && _e.message); }
     const saleNo = await satisNoUret(_satisNoHarf(abakusSelection, _abOdemeEk(abakusSelection)), _satisNokta);   // V11.65: AYG + mağaza + ödeme + YYMMDD + sıra + kontrol
 
     let odemeTipi = 'nakit',
@@ -7948,6 +8103,7 @@ async function _finalizeAksiyonIc() {
       user: currentUser?.Email || '-',
       userAd: String(currentUser?.Ad || '').trim(),   // V11.59: PDF "Satış Danışmanı" için
       izin: _izin, ...(_aydKayit ? { aydinlatmaKaydi: _aydKayit } : {}),
+      ...(_indirimDenetim ? { indirimDenetim: _indirimDenetim } : {}),   // V12.32
       ...(_samsungFatura ? { faturaKesen: 'samsung', ...(_samsungKod ? { samsungKod: _samsungKod } : {}), faturaKesenAd: 'SAMSUNG ELECTRONICS İSTANBUL PAZ. VE TİC.LTD.ŞTİ.' } : {}),   // V12.3
       tip: 'satis'
     };
@@ -15631,7 +15787,7 @@ Object.assign(window, {
 
   // Sepet işlemleri
   addToBasket, removeFromBasket, sigortaSec, fiyatGoster, _fyGos, abAnlasMod, abAnlasDeger, abAnlasTip, abAnlasAcKapa,
-  tahEkle, tahDuzenle, tahSil, tahForm, krediElleSec, renderKampanyaKontrol, kkFiltre,   // V11.71: app.js modül → onclick için window'a açılmalı
+  adminKodAc, tahEkle, tahHizli, tahDuzenle, tahSil, tahForm, krediElleSec, renderKampanyaKontrol, kkFiltre,   // V11.71: app.js modül → onclick için window'a açılmalı
   addToBasketPrim, openSiparisNotSafe, _initStockFilterBtn,
   deleteSelectedItems,   // Toplu silme fonksiyonu
   
@@ -17707,4 +17863,21 @@ window.renderSiparisBildirimBar = renderSiparisBildirimBar;
     planla();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', baslat); else baslat();
+})();
+
+// Anlaşılan tutar paneli: Tahsilat bölümünün hemen altına taşınır (fiyatı korumak ilk hedef)
+(function () {
+  const kur = () => {
+    const res = document.getElementById('ab-result'), tah = document.getElementById('ab-tah'); if (!res || !tah) return false;
+    const mo = new MutationObserver(() => {
+      mo.disconnect();
+      try {
+        document.querySelectorAll('.abakus-body > #ab-pazarlik-panel').forEach(x => x.remove());
+        const p = res.querySelector('#ab-pazarlik-panel'); if (p) tah.insertAdjacentElement('afterend', p);
+      } catch (_e) { /* yoksay */ }
+      mo.observe(res, { childList: true });
+    });
+    mo.observe(res, { childList: true }); return true;
+  };
+  if (!kur()) document.addEventListener('DOMContentLoaded', kur);
 })();
