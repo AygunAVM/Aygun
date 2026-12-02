@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.36-20261202-1214';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.36-20261202-1214';
+import * as P from './prim.js?v=V12.37-20261202-2152';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.37-20261202-2152';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -743,6 +743,7 @@ function kapanisPanel(metin) {   // pano izni yoksa: metin + Kopyala düğmesi
 W.kapanisRaporuKopyala = kapanisRaporuKopyala;
 const kFmt = v => { const n = Math.round(Number(v || 0) / 1000); return n.toLocaleString('tr-TR') + 'k'; };
 const yuzFark = (b, o) => (o > 0 ? (b >= o ? '▲%' : '▼%') + Math.round(Math.abs(b - o) / o * 100) : '—');
+const yuzGoster = r => { const y = Math.round(r * 100); return '%' + (y > 100 ? '100+' : y); };
 const bas2 = ad => { const p = String(ad || '?').trim().split(/\s+/); const bas = s => (s || '').charAt(0).toLocaleUpperCase('tr-TR'); return p.length > 1 ? bas(p[0]) + '.' + bas(p[p.length - 1]) : bas(p[0]); };
 function haftaIzinli(x, ay, g) { const hg = new Date(Date.UTC(Number(ay.slice(0, 4)), Number(ay.slice(5)) - 1, g)).getUTCDay(); return Array.isArray(x && x.haftaIzin) && x.haftaIzin.includes(hg); }
 function tahsilatToplam(satislar) {
@@ -778,6 +779,7 @@ async function kapMesajiUret() {
     let m = '*Kapanış Raporlaması*\n* Ay bitimine _*' + (n - dd) + '* gün · *%' + Math.round(kalW / (toplW || 1) * 100) + '* kaldı_\n\n';
     const nk = S.noktalar.filter(x => x.kdvsiz > 0);
     m += (nk.length ? nk.map(x => x.nokta + ' *' + kFmt(x.kdvsiz) + '*').join(' · ') + ' = `' + kFmt(S.toplam) + '`' : 'Satış yok') + '\n';
+    m += '* _📦 Bugün teslim edilen *' + kFmt(teslimTop) + '* · teslim bekleyen satış *' + kFmt(Math.max(0, S.toplam - teslimTop)) + '*_\n';
     const kiy = [];
     if (gecenHafta > 0) kiy.push('Geçen hafta aynı gün *' + kFmt(gecenHafta) + '* ' + yuzFark(S.toplam, gecenHafta));
     if (ort7 > 0) kiy.push('son 7 gün ort. *' + kFmt(ort7) + '* ' + yuzFark(S.toplam, ort7));
@@ -786,21 +788,22 @@ async function kapMesajiUret() {
     const tah = tahsilatToplam((kapSatislar || [])), tk = Object.keys(tah).sort((a, c) => tah[c] - tah[a]), tad = { 'Kart/POS': 'Kartlı işlem' };
     if (tk.length) m += '* _💸 ' + tk.map(k => (tad[k] || k) + ' *' + kFmt(tah[k]) + '*').join(' · ') + '_\n';
     const bugunKisi = {}; (S.kisiler || []).forEach(k => { bugunKisi[P.norm(k.ad)] = k.kdvsiz; });
+    const teslimKisi = {}; ((kapRapor.teslim && kapRapor.teslim.kisiler) || []).forEach(k => { teslimKisi[P.norm(k.ad)] = k.kdvsiz; }); const teslimTop = (kapRapor.teslim && kapRapor.teslim.toplam) || 0;
     const kl = sonuc.kisiler.filter(k => k.hedef > 0).map(k => {
       const x = hedefTaslak[String(k.email).toLowerCase()] || hedefTaslak[k.email] || {}, izin = izinGunleri(x.izin && x.izin[ay], n);
       let top = 0, gec = 0, kalanG = 0; for (let g = 1; g <= n; g++) { if (izin.has(g) || haftaIzinli(x, ay, g)) continue; top++; if (g <= dd) gec++; else kalanG++; }
       const ilerleme = k.kdvsiz / k.hedef, beklenen = top ? gec / top : 0, oran = beklenen > 0 ? ilerleme / beklenen : 1, kalan = Math.max(0, k.hedef - k.kdvsiz);
-      return { ad: k.ad, ilerleme, kalan, gunluk: kalanG ? kalan / kalanG : kalan, durum: kalan <= 0 ? '✅' : oran >= 1 ? '🟢' : oran >= 0.85 ? '🟡' : '🔴', bugun: bugunKisi[P.norm(k.ad)] || 0 };
+      return { ad: k.ad, ilerleme, kalan, gunluk: kalanG ? kalan / kalanG : kalan, durum: kalan <= 0 ? '✅' : oran >= 1 ? '🟢' : oran >= 0.85 ? '🟡' : '🔴', bugun: bugunKisi[P.norm(k.ad)] || 0, teslim: teslimKisi[P.norm(k.ad)] || 0 };
     }).sort((a, c) => a.ilerleme - c.ilerleme);
     if (kl.length) {
       const dikkat = kl.filter(k => k.durum === '🔴' || k.durum === '🟡'), iyi = kl.filter(k => !(k.durum === '🔴' || k.durum === '🟡'));
       m += '\n🎯\n';
-      dikkat.forEach(k => { m += '\n' + k.durum + ' *' + bas2(k.ad) + '* %' + Math.round(k.ilerleme * 100) + '\n* ' + (k.bugun > 0 ? '+' + kFmt(k.bugun) : 'Ciro yok') + ' · *↻* `' + kFmt(k.gunluk) + '`\n'; });
-      if (iyi.length) m += '\nDiğer personeller\n' + iyi.map(k => k.durum + ' *' + bas2(k.ad) + '* %' + Math.round(k.ilerleme * 100)).join(' · ') + '\n';
+      dikkat.forEach(k => { m += '\n' + k.durum + ' *' + bas2(k.ad) + '* ' + yuzGoster(k.ilerleme) + '\n* ' + (k.bugun > 0 || k.teslim > 0 ? (k.bugun > 0 ? 'Satış +' + kFmt(k.bugun) : 'Satış yok') + (k.teslim > 0 ? ' · Teslim +' + kFmt(k.teslim) : '') : 'Ciro yok') + ' · *↻* `' + kFmt(k.gunluk) + '`\n'; });
+      if (iyi.length) m += '\nHedefi yakalayanlar / yolunda olanlar\n' + iyi.map(k => k.durum + ' *' + bas2(k.ad) + '* ' + yuzGoster(k.ilerleme)).join(' · ') + '\n';
       const yildiz = kl.slice().sort((a, c) => c.bugun - a.bugun)[0];
       if (yildiz && yildiz.bugun > 0) m += '\n✨Günün yıldızı: *' + bas2(yildiz.ad) + '*\n';
     }
-    m += '\n> Rakamlar KDV hariç, *' + ayAd + (saat ? ' ' + saat : '') + '* kapanış verisidir.' + (kl.length ? ' *↻* haftalık izinler sonrası hedefe ulaşmak için günlük gereken ciro rakamını ifade etmektedir.' : '');
+    m += '\n> Rakamlar KDV hariç, *' + ayAd + (saat ? ' ' + saat : '') + '* kapanış verisidir.' + (kl.length ? ' Hedef yüzdeleri *teslim edilen* cirodur. *↻* haftalık izinler sonrası hedefe ulaşmak için günlük gereken ciro rakamını ifade etmektedir.' : '');
     kapMesaj = m;
   } catch (e) { hata = 'Kapanış mesajı hazırlanamadı: ' + (e && e.message); kapMesaj = ''; }
   yeniden();
