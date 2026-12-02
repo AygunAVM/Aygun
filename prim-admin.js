@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.37-20261202-2152';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.37-20261202-2152';
+import * as P from './prim.js?v=V12.38-20261202-2231';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.38-20261202-2231';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -779,6 +779,7 @@ async function kapMesajiUret() {
     let m = '*Kapanış Raporlaması*\n* Ay bitimine _*' + (n - dd) + '* gün · *%' + Math.round(kalW / (toplW || 1) * 100) + '* kaldı_\n\n';
     const nk = S.noktalar.filter(x => x.kdvsiz > 0);
     m += (nk.length ? nk.map(x => x.nokta + ' *' + kFmt(x.kdvsiz) + '*').join(' · ') + ' = `' + kFmt(S.toplam) + '`' : 'Satış yok') + '\n';
+    const teslimTop = (kapRapor.teslim && kapRapor.teslim.toplam) || 0;
     m += '* _📦 Bugün teslim edilen *' + kFmt(teslimTop) + '* · teslim bekleyen satış *' + kFmt(Math.max(0, S.toplam - teslimTop)) + '*_\n';
     const kiy = [];
     if (gecenHafta > 0) kiy.push('Geçen hafta aynı gün *' + kFmt(gecenHafta) + '* ' + yuzFark(S.toplam, gecenHafta));
@@ -788,7 +789,7 @@ async function kapMesajiUret() {
     const tah = tahsilatToplam((kapSatislar || [])), tk = Object.keys(tah).sort((a, c) => tah[c] - tah[a]), tad = { 'Kart/POS': 'Kartlı işlem' };
     if (tk.length) m += '* _💸 ' + tk.map(k => (tad[k] || k) + ' *' + kFmt(tah[k]) + '*').join(' · ') + '_\n';
     const bugunKisi = {}; (S.kisiler || []).forEach(k => { bugunKisi[P.norm(k.ad)] = k.kdvsiz; });
-    const teslimKisi = {}; ((kapRapor.teslim && kapRapor.teslim.kisiler) || []).forEach(k => { teslimKisi[P.norm(k.ad)] = k.kdvsiz; }); const teslimTop = (kapRapor.teslim && kapRapor.teslim.toplam) || 0;
+    const teslimKisi = {}; ((kapRapor.teslim && kapRapor.teslim.kisiler) || []).forEach(k => { teslimKisi[P.norm(k.ad)] = k.kdvsiz; }); 
     const kl = sonuc.kisiler.filter(k => k.hedef > 0).map(k => {
       const x = hedefTaslak[String(k.email).toLowerCase()] || hedefTaslak[k.email] || {}, izin = izinGunleri(x.izin && x.izin[ay], n);
       let top = 0, gec = 0, kalanG = 0; for (let g = 1; g <= n; g++) { if (izin.has(g) || haftaIzinli(x, ay, g)) continue; top++; if (g <= dd) gec++; else kalanG++; }
