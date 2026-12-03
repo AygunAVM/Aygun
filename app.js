@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.40-20261203-1640';
+const APP_BUILD_VERSION = 'V12.44-20261203-2310';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -13624,8 +13624,15 @@ async function switchAdminTab(tab, force = false) {
   // Eski sekme adı gelirse yönlendir
   if (tab === 'products') { tab = 'analiz'; }
   if (tab === 'arsiv')    { tab = 'proposals'; }
+  // V12.44: 4 ana sekme (Özet · Prim · Analiz · Tanımlamalar); Personel/Sepetler/Banka/Teklif arşivi Tanımlamalar'ın alt bölümleri
+  const TANIM = ['personel', 'sepetler', 'banka', 'teklifarsiv'];
+  if (tab === 'siparis') { try { closeAdmin(); } catch (_e) { /* yoksay */ } try { window.Talep && window.Talep.siparisAc && window.Talep.siparisAc(); } catch (_e) { /* yoksay */ } return true; }
+  if (tab === 'tanim') { let son = ''; try { son = localStorage.getItem('aygun_tanim_son') || ''; } catch (_e) { /* yoksay */ } tab = TANIM.includes(son) ? son : 'personel'; }
+  if (TANIM.includes(tab)) { try { localStorage.setItem('aygun_tanim_son', tab); } catch (_e) { /* yoksay */ } }
+  { const alt = document.getElementById('tanim-alt'); if (alt) { alt.style.display = TANIM.includes(tab) ? 'flex' : 'none'; alt.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.sub === tab)); } }
+  const _ustSekme = TANIM.includes(tab) ? 'tanim' : tab;
 
-  document.querySelectorAll('.admin-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===tab));
+  document.querySelectorAll('.admin-tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===_ustSekme));
   document.querySelectorAll('.admin-tab-content').forEach(c=>c.classList.toggle('active',c.id==='tab-'+tab));
   // ✅ Rev 8.1: sekme değişince ilgili veriyi tek seferlik tazele (cache'ten
   // hemen render + arkadan güncel veri gelince tekrar render — boş ekran yok).
@@ -13643,6 +13650,10 @@ async function switchAdminTab(tab, force = false) {
       renderArchivedProposals();
       return ok;
     });
+  }
+  if(tab==='teklifarsiv') {
+    renderArchivedProposals();
+    fetchPromise = fetchProposalsOnce(force).then(ok => { renderArchivedProposals(); return ok; });
   }
   if(tab==='siparis')  {
     renderSiparisPanel(); updateSiparisBadge();
@@ -13753,7 +13764,7 @@ async function renderKullaniciYonetimi(force) {
     const eski = !!oturum && oturum.appVersion !== APP_BUILD_VERSION;
     return '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border,#eee);' + (kapali ? 'opacity:.55;' : '') + '">'
       + '<div style="flex:1;min-width:0;">'
-      + '<div style="font-weight:700;font-size:.8rem;">' + (oturum ? '<span title="Şu an çevrimiçi" style="width:7px;height:7px;background:#16a34a;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle"></span>' : '') + _kyH(u.Ad || u.Email.split('@')[0]) + (kapali ? ' <span style="color:#dc2626;font-size:.65rem;">• KAPALI</span>' : '') + (eski ? ' <span style="color:#dc2626;font-size:.62rem;font-weight:800;background:#fef2f2;border-radius:5px;padding:1px 6px">⚠️ Eski sürüm</span>' : '') + '</div>'
+      + '<div style="font-weight:700;font-size:.8rem;">' + (oturum ? '<span title="Şu an çevrimiçi" style="width:7px;height:7px;background:#16a34a;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle"></span>' : '') + _kyH(u.Ad || u.Email.split('@')[0]) + (kapali ? ' <span style="color:#dc2626;font-size:.65rem;">• KAPALI</span>' : '') + (eski ? ' <span style="color:#dc2626;font-size:.62rem;font-weight:800;background:#fef2f2;border-radius:5px;padding:1px 6px">⚠️ Eski sürüm</span>' : '') + (oturum && oturum.appVersion ? ' <span style="color:#6b6b74;font-size:.6rem;font-weight:600;background:#F0F1F5;border-radius:5px;padding:1px 6px">' + _kyH(String(oturum.appVersion).split('-')[0]) + '</span>' : '') + '</div>'
       + '<div style="font-size:.68rem;color:var(--text-2,#666);overflow:hidden;text-overflow:ellipsis;">' + _kyH(u.Email) + '</div>'
       + '<div style="font-size:.66rem;color:var(--text-2,#666);margin-top:2px;">' + _kyH(u.Rol || '—')
       + ' · ' + _kyH(_KY_MAGAZA[mt] || 'Mağaza yok') + ' · ' + _kyH(_KY_SEPET[u.SepetTipi] || 'Sepet varsayılan')
@@ -14732,7 +14743,8 @@ window.adminHizliDuzenle = async function(urunAdi) {
     urun: urunAdi,
     not: manuelNot,
     user: currentUser?.Email || '-',
-    durum: 'bekliyor'
+    durum: 'bekliyor',
+    son: new Date().toISOString()
   };
   try {
     await setDoc(doc(_db, 'siparis', yeniKayit.id), yeniKayit);
@@ -15538,16 +15550,24 @@ async function openSiparisNot(urunAdi, urunIdx) {
   haptic(16);
   const not = await ayPrompt(urunAdi + ' için sipariş notu:', '', '');
   if(!not || !not.trim()) return;
+  await siparisOlustur(urunAdi, not.trim(), '');
+}
+async function siparisOlustur(urunAdi, notMetni, kod) {
   const yeni = {
     id: uid(),
     ts: new Date().toISOString(),
     urun: urunAdi,
-    not: not.trim(),
+    not: String(notMetni).trim(),
     user: currentUser?.Email||'-',
-    durum: 'bekliyor'
+    ...(kod ? { kod: String(kod) } : {}),
+    durum: 'bekliyor',
+    son: new Date().toISOString()
   };
   try {
     await setDoc(doc(_db, 'siparis', yeni.id), yeni);
+    if (!window._siparisData) window._siparisData = [];
+    if (!window._siparisData.some(z => z.id === yeni.id)) window._siparisData.unshift(yeni);
+    _siparisYerelKaydet(); siparisGoruldu();
   } catch(e) {
     // Firebase başarısızsa localStorage'a yaz
     const ls = JSON.parse(localStorage.getItem('aygun_siparis')||'[]');
@@ -15592,6 +15612,18 @@ function renderSiparisPanel() {
 // önce ekran/önbellek anında güncellenir (iyimser), Firestore yazması arkada biter; hata olursa geri alınır.
 function _siparisYerelKaydet() {
   try { localStorage.setItem('aygun_siparis', JSON.stringify(window._siparisData || [])); } catch (_e) { /* yoksay */ }
+}
+// V12.42: Talepler ekranındaki "Sipariş notları" sekmesi için
+async function siparisPanelAl(force) { await fetchSiparisOnce(!!force); return (window._siparisData || []).slice().sort((x, y) => String(y.ts).localeCompare(String(x.ts))); }
+function siparisGoruldu() { try { localStorage.setItem('aygun_siparis_seen', new Date().toISOString()); } catch (_e) { /* yoksay */ } }
+async function siparisYanitEkle(id, metin) {
+  const item = (window._siparisData || []).find(s => s.id === id); if (!item) return false;
+  const m = metin != null ? metin : await ayPrompt('Nota ekle / yanıtla:', '', ''); if (!m || !m.trim()) return false;
+  const y = { u: currentUser?.Email || '-', r: isAdmin() ? 'a' : 'p', t: new Date().toISOString(), m: m.trim().slice(0, 300) };
+  const eskiY = item.yanitlar, eskiSon = item.son;
+  item.yanitlar = [...(item.yanitlar || []), y]; item.son = y.t; _siparisYerelKaydet();
+  try { await updateDoc(doc(_db, 'siparis', id), { yanitlar: arrayUnion(y), son: y.t }); siparisGoruldu(); return true; }
+  catch (e) { console.warn('siparisYanit:', e); item.yanitlar = eskiY; item.son = eskiSon; _siparisYerelKaydet(); showToast('Not eklenemedi, bağlantıyı kontrol edin', 'error'); return false; }
 }
 async function siparisToggle(id) {
   const item = (window._siparisData||[]).find(s=>s.id===id);
@@ -15788,7 +15820,7 @@ Object.assign(window, {
 
   // Sepet işlemleri
   addToBasket, removeFromBasket, sigortaSec, fiyatGoster, _fyGos, abAnlasMod, abAnlasDeger, abAnlasTip, abAnlasAcKapa,
-  adminKodAc, tahEkle, tahHizli, tahDuzenle, tahSil, tahForm, krediElleSec, renderKampanyaKontrol, kkFiltre,   // V11.71: app.js modül → onclick için window'a açılmalı
+  siparisPanelAl, siparisGoruldu, siparisOlustur, siparisYanitEkle, adminKodAc, tahEkle, tahHizli, tahDuzenle, tahSil, tahForm, krediElleSec, renderKampanyaKontrol, kkFiltre,   // V11.71: app.js modül → onclick için window'a açılmalı
   addToBasketPrim, openSiparisNotSafe, _initStockFilterBtn,
   deleteSelectedItems,   // Toplu silme fonksiyonu
   
