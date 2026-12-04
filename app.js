@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.44-20261203-2310';
+const APP_BUILD_VERSION = 'V12.45-20261204-1446';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -1693,7 +1693,10 @@ async function showApp() {
   startFirebaseListeners();
   startDataPolling();
   try { window.Prim && window.Prim.baslat(); } catch (_e) { /* V12 */ }
-  if (isAdmin()) setTimeout(() => { try { window.PrimAdmin && window.PrimAdmin.otoYayin && window.PrimAdmin.otoYayin(); } catch (_e) { /* otomatik yayın */ } }, 8000);   // V12.39: 13:30 sonrası günde bir kez
+  // V12.45: otomatik yayın — girişte bir kez değil, açık kaldığı sürece 10 dk'da bir ve uygulamaya dönüşte kontrol edilir (13:30'dan önce girip açık bırakınca hiç tetiklenmiyordu)
+  { const _oto = () => { try { if (isAdmin() && window.PrimAdmin && window.PrimAdmin.otoYayin) window.PrimAdmin.otoYayin(); } catch (_e) { /* otomatik yayın */ } };
+    setTimeout(_oto, 8000);
+    if (!window._otoYayinZamanlayici) { window._otoYayinZamanlayici = setInterval(_oto, 10 * 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(_oto, 3000); }); } }
   setTimeout(renderBugunKarti, 2500); setTimeout(renderBugunKarti, 9000);   // V11.97: personel açılış özeti (veriler gelince tazelenir)
   _initStockFilterBtn();
 
