@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.45-20261204-1446';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.45-20261204-1446';
+import * as P from './prim.js?v=V12.46-20261205-0235';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.46-20261205-0235';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -668,6 +668,7 @@ async function ozetYaz(kesin) {
   for (let i = 0; i < liste.length; i += 400) { const bt = b.writeBatch(b.db); liste.slice(i, i + 400).forEach(k => bt.set(b.doc(b.db, 'primOzet', P.ozetDocId(ay, k.email)), { ...kopya(P.kisiOzeti(sonuc, k, simdi, ayar())), ...isaret })); await bt.commit(); }
   let dN = 0, dHata = '';
   if (ayar().destek && ayar().destek.aktif) { try { await destekYukle(); const dl = destekHesap(), bt = b.writeBatch(b.db); dl.forEach(x => bt.set(b.doc(b.db, 'primOzet', P.ozetDocId(ay, x.email)), { ...kopya(P.destekOzeti(x, ay, simdi, ayar())), ...isaret })); if (dl.length) await bt.commit(); dN = dl.length; } catch (e3) { dHata = 'Destek özeti yazılamadı (' + (e3 && e3.message) + '). '; } }
+  try { await b.setDoc(b.doc(b.db, 'meta', 'yildizlar'), JSON.parse(JSON.stringify(P.yildizlar(sonuc, simdi)))); } catch (_e) { console.warn('yıldızlar yazılamadı:', _e && _e.message); }   // V12.46: takdir — hata yayını ASLA bozmaz
   return { n: liste.length, dN, dHata, simdi };
 }
 async function kilitOku() { const b = kopru(); try { const sn = await b.getDoc(b.doc(b.db, 'meta', 'yayinKilit')); yayinDurum = sn.exists() ? sn.data() : {}; } catch (_e) { yayinDurum = yayinDurum || {}; } return yayinDurum; }
