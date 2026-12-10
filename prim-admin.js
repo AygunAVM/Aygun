@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.64-20261210-0557';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.64-20261210-0557';
+import * as P from './prim.js?v=V12.65-20261210-1339';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.65-20261210-1339';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -87,7 +87,7 @@ async function acIc() {
 function ciz() {
   const el = kok(); if (!el) return;
   if (alt === 'hesap') sigHesapla();
-  const pills = [['hesap', '📊 Hesap'], ['sorun', '🛠 Sorunlu satışlar' + (sonuc && sorunSayisi() ? ' <i class="pa2-say">' + sorunSayisi() + '</i>' : '')], ['kapanis', '🏬 Kapanış'], ['ozel', '⭐ Özel primler'], ['ayar', '⚙️ Ayarlar']].map(([k, ad]) => '<button type="button" data-pa-alt="' + k + '" class="' + (alt === k ? 'on' : '') + '">' + ad + '</button>').join('');
+  const pills = [['hesap', '📊 Hesap'], ['sorun', '🛠 Sorunlu satışlar' + ((sonuc ? sorunSayisi() : 0) + anlikAcik().length ? ' <i class="pa2-say">' + ((sonuc ? sorunSayisi() : 0) + anlikAcik().length) + '</i>' : '')], ['kapanis', '🏬 Kapanış'], ['ozel', '⭐ Özel primler'], ['ayar', '⚙️ Ayarlar']].map(([k, ad]) => '<button type="button" data-pa-alt="' + k + '" class="' + (alt === k ? 'on' : '') + '">' + ad + '</button>').join('');
   el.innerHTML = '<div class="pa-wrap pa2"><div class="pa-pill">' + pills + '</div>'
     + (ayar().golge ? '<div class="pa-uyari">🧪 <b>Gölge mod açık:</b> indirim kesintisi personelin hak edişine uygulanmaz; yalnız burada "olsaydı" olarak görünür. Eski yöntemle karşılaştırıp kapatın (Ayarlar → Genel).</div>' : '')
     + (hata ? '<div class="pa-hata">' + esc(hata) + '</div>' : '') + (mesaj ? '<div class="pa-ok">' + esc(mesaj) + '</div>' : '')
@@ -243,6 +243,7 @@ function sorunlar(x, k) {
     const sl2 = satisBul(x.saleNo), ide = sl2 && sl2.indirimDenetim;
     if (ide && ide.asim > 0) u.push(['🎟', ide.kod ? 'İndirim kodu ' + ide.kod + ' · ' + TL(ide.asim) + ' aşım' + (ide.gerekce ? ' · ' + ide.gerekce : '') : 'İndirim sınırı aşıldı (kodsuz) · ' + TL(ide.asim), ide.kod ? 0 : 2]);
   } catch (_e) { /* yoksay */ }
+  try { const sl3 = satisBul(x.saleNo); if (sl3 && sl3.sorun && Array.isArray(sl3.sorun.k)) sl3.sorun.k.forEach(q => u.push(['🔔', q.metin + ' −' + TL(q.tutar), 2])); } catch (_e) { /* yoksay */ }   // V12.65: satış anında tespit edilen sorunlar
   if (d.duzeltme) u.push(['✏️', 'Yönetici düzeltti', 0]);
   return u;
 }
@@ -283,7 +284,8 @@ function sorunSatiri(it) {
     + '<p class="pa-not" style="margin-top:8px">Kaydedince ay yeniden hesaplanır. Personelin ekranına <b>Personele yayınla</b> dediğinizde yansır. Değişiklik kim/ne zaman ile kayıt altında tutulur.</p></div></div>';
   return h;
 }
-function sorunHtml() {
+function sorunHtml() { return anlikHtml() + sorunHtml0(); }
+function sorunHtml0() {
   if (!sonuc) return '<div class="pa2-bos"><div class="pa2-bos-i">🛠</div><b>Önce ayı hesaplayın</b><p>"Hesap" sekmesinde ay seçip <b>Hesapla</b>ya basın; sorunlu satışlar burada listelenir.</p><button type="button" class="pa2-btn" data-pa-alt="hesap">Hesap sekmesine git</button></div>';
   const hepsi = satisListesi(), sor = hepsi.filter(i => i.u.some(z => z[2] >= 2)), dzl = hepsi.filter(i => i.d.duzeltme), q = P.norm(sorunAra || '');
   // V12.7: derin filtre — tür (sorun işareti) + personel + arama (belge no, müşteri, personel, ürün adı/kodu) + sıralama
@@ -443,9 +445,43 @@ function sigHesapla() {
   sigRozet();
   return sigListe;
 }
-const sigSayi = () => sigListe.filter(x => x.s === 'k' || x.s === 's').length;
+const sigSayi = () => sigListe.filter(x => x.s === 'k' || x.s === 's').length + (typeof anlikAcik === 'function' ? anlikAcik().length : 0);
 function sigRozet() {
   try { const b = document.querySelector('.admin-tab[data-tab="prim"]'); if (!b) return; const n = sigSayi(), kk = sigListe.some(x => x.s === 'k'); b.innerHTML = '💰 Prim' + (n ? ' <i class="pa2-say" style="' + (kk ? '' : 'background:#f59e0b') + '">' + n + '</i>' : ''); } catch (_e) { /* */ }
+}
+// ═══ V12.65: ANLIK SORUNLU SATIŞ UYARISI (satış kaydedilirken tespit edilir; ay hesabı beklenmez) ═══
+let anlikSorun = [], anlikBilinen = null, anlikTimer = 0, anlikMesaj = '';
+const anlikAcik = () => anlikSorun.filter(x => !((ayar().sorunGorulen || {})[x.id]));
+async function anlikTara(sessiz) {
+  try {
+    if (!yonetici() || (document.hidden && sessiz)) return; const b = kopru(); if (!b) return;
+    await ayarYukle(false);
+    const sn = await b.getDocs(b.query(b.collection(b.db, 'sales'), b.where('sorun.t', '>=', Date.now() - 14 * 864e5)));
+    const l = sn.docs.map(d => ({ id: d.id, sale: { ...d.data(), id: d.id }, s: d.data().sorun })).filter(x => x.s && Array.isArray(x.s.k) && x.s.k.length && (!x.sale.tip || x.sale.tip === 'satis') && !x.sale.iptal).sort((a, c) => c.s.t - a.s.t);
+    const gor = ayar().sorunGorulen || {}, yeni = anlikBilinen ? l.filter(x => !anlikBilinen.has(x.id) && !gor[x.id]) : [];
+    const degisti = !anlikBilinen || l.length !== anlikSorun.length || yeni.length > 0;
+    anlikBilinen = new Set(l.map(x => x.id)); anlikSorun = l; sigRozet();
+    if (yeni.length) { const x = yeni[0]; try { if (typeof W.showToast === 'function') W.showToast('⚠️ Sorunlu satış: ' + x.id + ' · ' + String(x.sale.userAd || '').split(' ')[0] + ' — ' + x.s.k.map(q => q.metin).join(', ').slice(0, 90), 'warning'); } catch (_e) { /* yoksay */ } }
+    if (degisti && alt === 'sorun') yeniden();
+  } catch (e) { console.warn('anlık sorun taraması:', e && e.message); }
+}
+function anlikBaslat() { if (anlikTimer) return; anlikTara(false); anlikTimer = setInterval(() => anlikTara(true), 120000); }
+function anlikHtml() {
+  const l = anlikAcik(); let h = '<div class="pa2-anlik" style="border:1px solid #f0d9a8;background:linear-gradient(180deg,#fffaf0,#fff);border-radius:18px;padding:14px;margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div style="font-weight:800;font-size:1rem">⚡ Anlık uyarılar</div><div class="pa-not" style="margin:2px 0 0">Satış kaydedilir kaydedilmez tespit edilir (son 14 gün) · ay hesabı beklenmez.</div></div><button type="button" class="pa2-btn ikincil kucuk" id="pa-anlik-yenile">↻ Tara</button></div>';
+  if (anlikMesaj) h += '<div class="pa-not" style="margin-top:6px">' + esc(anlikMesaj) + '</div>';
+  if (!l.length) return h + '<div class="pa-not" style="margin-top:8px">✅ Açık uyarı yok.</div></div>';
+  h += l.slice(0, 40).map(x => { const sl = x.sale, s = x.s, ts = sl.ts ? new Date(sl.ts).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    return '<div style="border:1px solid #eadfc4;border-radius:14px;padding:11px 12px;margin-top:10px;background:#fff"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(x.id) + '</b><span class="pa-not" style="margin:0">' + esc(ts) + ' · ' + esc(sl.userAd || String(sl.user || '').split('@')[0]) + '</span></div>'
+      + '<div class="pa-not" style="margin:2px 0 6px">' + esc(musteriAd(sl)) + (s.ind > 0 ? ' · indirim <b>' + TL(s.ind) + '</b>' + (s.yuzde ? ' (%' + String(s.yuzde).replace('.', ',') + ')' : '') : '') + '</div>'
+      + '<div class="pa2-rozetler">' + s.k.map(q => '<span class="pa2-roz r2"><i>🔔</i>' + esc(q.metin) + ' −' + TL(q.tutar) + '</span>').join('') + '</div>'
+      + '<div class="pa2-satbtn" style="gap:6px;flex-wrap:wrap"><button type="button" class="pa2-btn kucuk" data-pa-anl-wa="' + esc(x.id) + '">📲 Personeli WhatsApp ile uyar</button><button type="button" class="pa2-btn ikincil kucuk" data-pa-anl-kop="' + esc(x.id) + '">📋 Kopyala</button><button type="button" class="pa2-btn ikincil kucuk" data-pa-anl-ok="' + esc(x.id) + '">✓ İşlendi</button></div></div>'; }).join('');
+  return h + '</div>';
+}
+async function anlikIslem(d) {
+  const x = anlikSorun.find(z => z.id === (d.paAnlWa || d.paAnlKop || d.paAnlOk)); if (!x) return;
+  if (d.paAnlWa !== undefined) { try { W.open('https://wa.me/?text=' + encodeURIComponent(P.sorunUyariMetni(x.sale, x.s)), '_blank'); } catch (_e) { anlikMesaj = 'WhatsApp açılamadı; “Kopyala” ile yapıştırın.'; yeniden(); } return; }
+  if (d.paAnlKop !== undefined) { let ok = false; try { await navigator.clipboard.writeText(P.sorunUyariMetni(x.sale, x.s)); ok = true; } catch (_e) { ok = false; } anlikMesaj = ok ? '✓ Uyarı metni kopyalandı.' : 'Kopyalanamadı.'; return yeniden(); }
+  if (d.paAnlOk !== undefined) { const m = { ...(ayar().sorunGorulen || {}) }; m[x.id] = { s: 'anlik', t: Date.now(), u: (kullanici() || {}).Email || '' }; try { await ayarKaydetBelge({ sorunGorulen: m }); anlikMesaj = ''; } catch (e) { anlikMesaj = 'Kaydedilemedi: ' + (e && e.message); } sigRozet(); return yeniden(); }
 }
 function haftaKart() {
   const o = haftaOz; if (!o || !(o.son > 0 || o.onceki > 0)) return '';
@@ -487,7 +523,7 @@ async function sigSustur(id) {
 // Admin panel açılınca günde bir kez: arka planda ayı hesapla + denetle; ciddi bir şey varsa tek uyarı
 async function arkaPlan() {
   try {
-    if (!yonetici()) return; if (!yayinDurum) kilitOku().then(() => { try { yeniden(); } catch (_e) { /* yoksay */ } }); const gun = P.gunStr(Date.now()), son = lsGet('prim-sig-gun');
+    if (!yonetici()) return; anlikBaslat(); if (!yayinDurum) kilitOku().then(() => { try { yeniden(); } catch (_e) { /* yoksay */ } }); const gun = P.gunStr(Date.now()), son = lsGet('prim-sig-gun');
     await ayarYukle(false); if (!hedeflerYuklendi) await hedefleriYukle(); await kisileriYukle();
     if (son === gun) { sigHesapla(); return; }
     ay = P.ayStr(Date.now()); hesapDonem = null; sonKayitlar = await ayKayitlari(ay, null); bekleyenKayitlar = []; sonuc = sonucHesapla(); otoHesap = true;
@@ -1285,6 +1321,8 @@ function olayBagla() {
     if (d.paDzsc !== undefined) { const b = P.sayiya(($('pa-dz-sc') || {}).value), sp = P.scPrimi(ayar(), b); if (!(b > 0)) { hata = 'SC+ bedelini yazın (örn. 4999).'; return yeniden(); } if (!(sp > 0)) { hata = 'Ayarlar → Sigorta bölümünde SC+ prim oranı/sabiti tanımlı değil; önce onu girin.'; return yeniden(); } const i = $('pa-dz-tutar'), n = $('pa-dz-neden'); if (i) i.value = String(P.r2(P.sayiya(d.paDzsc) + sp)).replace('.', ','); if (n) n.value = 'SC+ sonradan eklendi (' + b + ' ₺) +' + sp + ' ₺'; return; }
     if (d.paDzsifir) { const i = $('pa-dz-tutar'); if (i) i.value = '0'; return; }
     if (d.paDznedenyaz !== undefined) { const i = $('pa-dz-neden'); if (i) { i.value = d.paDznedenyaz; i.focus(); } return; }
+    if (d.paAnlWa !== undefined || d.paAnlKop !== undefined || d.paAnlOk !== undefined) return anlikIslem(d);
+    if (t.id === 'pa-anlik-yenile') { anlikMesaj = 'Taranıyor…'; yeniden(); return anlikTara(false).then(() => { anlikMesaj = ''; yeniden(); }); }
     if (d.paDzkaydet !== undefined) return duzeltmeKaydet(d.paDzkaydet);
     if (d.paDzsil !== undefined) return duzeltmeSil(d.paDzsil);
     if (t.id === 'pa-ozel-ac') { ozelAcik = !ozelAcik; if (ozelAcik) { const D0 = P.donemBilgi(ay); ozelBas = D0.bas; ozelBit = D0.bit; } else { ozelBas = ''; ozelBit = ''; } return yeniden(); }

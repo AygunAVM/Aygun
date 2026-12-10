@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.64-20261210-0557';
+const APP_BUILD_VERSION = 'V12.65-20261210-1339';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -1587,7 +1587,7 @@ async function _indirimSinirKontrol(sepet, fiyat) {
   try { await PR.ayarYukle(false); } catch (_e) { /* önbellek */ }
   const d = _indirimDurum(sepet, fiyat); if (!d) return null;
   if (d.den.asim <= 0) return d.den;
-  const k = await _indirimKodSor(d.L, d.den);
+  const k = await _indirimKodSor(d.L, d.den, sepet, fiyat);
   if (!k) return false;
   return { ...d.den, kod: k.kod, kodTutar: k.tutar, onaylayan: k.olusturan || '', gerekce: k.gerekce || '' };
 }
@@ -1612,23 +1612,43 @@ function _indirimCanliGuncelle() {
   } catch (_e) { if (sr) sr.style.display = 'none'; }
 }
 if (!window._indirimCanliTimer) window._indirimCanliTimer = setInterval(_indirimCanliGuncelle, 1200);
-function _indirimKodSor(L, den) {
+function _indirimKodSor(L, den, sepet, fiyat) {
   return new Promise(resolve => {
     const yuzde = L.taban > 0 ? (den.ind / L.taban * 100) : 0, izinli = L.taban > 0 ? (den.limit / L.taban * 100) : 0;
     const f = n => Math.round(n).toLocaleString('tr-TR') + ' ₺';
     const ov = document.createElement('div'); ov.id = 'ind-kod-ov';
     ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
-    ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:18px;padding:18px;max-width:380px;width:100%;max-height:92vh;overflow:auto;font-family:inherit">'
-      + '<div style="font-size:1.05rem;font-weight:800;margin-bottom:8px">🔒 İndirim sınırı aşıldı</div>'
-      + '<div style="background:#fff4f2;border:1px solid #f3c9c2;border-radius:12px;padding:10px;font-size:.9rem;line-height:1.5">Verdiğiniz indirim: <b>' + f(den.ind) + '</b> (%' + yuzde.toFixed(1).replace('.', ',') + ')<br>İzin verilen: <b>' + f(den.limit) + '</b> (%' + izinli.toFixed(1).replace('.', ',') + ')<br>Aşım: <b style="color:#c0392b">' + f(den.asim) + '</b></div>'
-      + '<ol style="margin:12px 0 10px 18px;padding:0;font-size:.88rem;line-height:1.6"><li>Yöneticiye ulaşın (yüz yüze veya telefonla).</li><li>Yönetici <b>Admin → Prim → Ayarlar → Kod üret</b> ile en az <b>' + f(den.asim) + '</b> ek indirim için kod üretir.</li><li>Kodu aşağıya yazın.</li></ol>'
-      + '<input id="ind-kod-in" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" style="width:100%;box-sizing:border-box;padding:13px;font-size:1.3rem;letter-spacing:.3em;text-align:center;border:1px solid #ccc;border-radius:12px">'
-      + '<div id="ind-kod-hata" style="color:#c0392b;font-size:.84rem;min-height:20px;margin-top:6px"></div>'
-      + '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" id="ind-kod-vaz" style="flex:1;padding:12px;border:1px solid #ccc;border-radius:12px;background:#fff">İndirimi düzenle</button><button type="button" id="ind-kod-ok" style="flex:1;padding:12px;border:0;border-radius:12px;background:#1C1C1E;color:#fff;font-weight:700">Kodu doğrula</button></div></div>';
+    // V12.65: yöneticiye WhatsApp ile gönderilecek kod talebi (ürünler, fiyat, istenen fiyat, indirim oranı)
+    const kal = (sepet || []).filter(u => u._projeNakit === undefined && !u._sigorta && !u._hizmet);
+    const odT = Math.round(Number(fiyat && fiyat.odeme && fiyat.odeme.toplam) || 0), indR = Math.round(den.ind), taban = Math.round(L.taban);
+    const istenen = odT > 0 ? odT : Math.max(0, taban - indR), liste = odT > 0 ? odT + indR : taban;
+    const pct = liste > 0 ? indR / liste * 100 : 0, pctS = pct.toFixed(1).replace('.', ',').replace(/,0$/, '');
+    const urunSatir = u => '▪ ' + String(u.urun || '').trim() + (u.kod ? ' (' + u.kod + ')' : '') + (u.stok != null && u.stok !== '' ? ' *(Stok ' + u.stok + ')*' : '');
+    const kisi = (currentUser && (currentUser.Ad || String(currentUser.Email || '').split('@')[0])) || '';
+    const talep = '🔔 *İndirim Kod Talebi*\n\n' + (kal.length ? kal.map(urunSatir).join('\n') : '▪ (ürün)') + '\n\n_Satış fiyatı *' + f(liste).replace(' ₺', '₺') + '* olan ürünü *' + f(istenen).replace(' ₺', '₺') + '’ye* %' + pctS + ' indirimle satabilmek için indirim kodu paylaşabilir misiniz?_\n\nGereken ek indirim: *' + f(den.asim).replace(' ₺', '₺') + '*' + (kisi ? '\nPersonel: ' + kisi : '');
+    const esk = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const satirH = (a, b, renk) => '<div style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #f0ece4;font-size:.86rem"><span style="color:#6b6558">' + a + '</span><b style="' + (renk ? 'color:' + renk : '') + '">' + b + '</b></div>';
+    ov.innerHTML = '<div style="background:#fff;color:#1c1c1e;border-radius:24px;max-width:400px;width:100%;max-height:94vh;overflow:auto;font-family:inherit;box-shadow:0 24px 60px rgba(0,0,0,.45)">'
+      + '<div style="background:linear-gradient(135deg,#1c1c1e,#2d2a24);color:#fff;padding:18px 20px 16px;border-radius:24px 24px 0 0"><div style="font-size:.68rem;letter-spacing:.14em;color:#d9b45a;font-weight:700">İNDİRİM ONAYI</div><div style="font-size:1.12rem;font-weight:800;margin-top:3px">Yönetici kodu gerekiyor</div><div style="font-size:.8rem;opacity:.75;margin-top:3px">Verdiğiniz indirim izin verilen sınırı aştı.</div></div>'
+      + '<div style="padding:6px 20px 0">' + satirH('Verdiğiniz indirim', f(den.ind) + ' <small style="font-weight:600">(%' + yuzde.toFixed(1).replace('.', ',') + ')</small>') + satirH('İzin verilen', f(den.limit) + ' <small style="font-weight:600">(%' + izinli.toFixed(1).replace('.', ',') + ')</small>') + satirH('Gereken ek indirim', f(den.asim), '#b3261e') + '</div>'
+      + '<div style="padding:14px 20px 0"><div style="font-size:.7rem;letter-spacing:.1em;color:#8a8372;font-weight:700;margin-bottom:6px">YÖNETİCİYE GÖNDERİLECEK TALEP</div>'
+      + '<div id="ind-talep" style="background:#faf7f0;border:1px solid #eadfc4;border-radius:14px;padding:12px 14px;font-size:.84rem;line-height:1.55;white-space:pre-wrap;word-break:break-word">' + esk(talep).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/_([^_\n]+)_/g, '<i>$1</i>') + '</div>'
+      + '<div style="display:flex;gap:8px;margin-top:9px"><button type="button" id="ind-kod-kopya" style="flex:1;padding:11px;border:1px solid #d9cfb4;border-radius:12px;background:#fff;font-weight:700;font-size:.86rem">📋 Talebi kopyala</button><button type="button" id="ind-kod-wa" style="flex:1;padding:11px;border:0;border-radius:12px;background:#1faa59;color:#fff;font-weight:700;font-size:.86rem">WhatsApp ile iste</button></div></div>'
+      + '<div style="padding:16px 20px 20px"><div style="font-size:.7rem;letter-spacing:.1em;color:#8a8372;font-weight:700;margin-bottom:6px">YÖNETİCİDEN GELEN KOD</div>'
+      + '<input id="ind-kod-in" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" style="width:100%;box-sizing:border-box;padding:13px;font-size:1.3rem;letter-spacing:.3em;text-align:center;border:1.5px solid #cfc7b4;border-radius:14px;background:#fff">'
+      + '<div id="ind-kod-hata" style="color:#b3261e;font-size:.84rem;min-height:20px;margin-top:6px"></div>'
+      + '<div style="display:flex;gap:8px;margin-top:4px"><button type="button" id="ind-kod-vaz" style="flex:1;padding:13px;border:1px solid #d9cfb4;border-radius:14px;background:#fff;font-weight:600">İndirimi düzenle</button><button type="button" id="ind-kod-ok" style="flex:1;padding:13px;border:0;border-radius:14px;background:#1c1c1e;color:#fff;font-weight:700">Kodu doğrula</button></div></div></div>';
+    ov._talep = talep;
     document.body.appendChild(ov);
     const hata = m => { const e = ov.querySelector('#ind-kod-hata'); if (e) e.textContent = m; };
     const kapat = v => { ov.remove(); resolve(v); };
     ov.querySelector('#ind-kod-vaz').onclick = () => kapat(null);
+    ov.querySelector('#ind-kod-kopya').onclick = async e => {
+      const b = e.currentTarget; let oku = false;
+      try { await navigator.clipboard.writeText(ov._talep); oku = true; } catch (_e) { try { const t = document.createElement('textarea'); t.value = ov._talep; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); oku = document.execCommand('copy'); t.remove(); } catch (_e2) { oku = false; } }
+      b.textContent = oku ? '✓ Kopyalandı' : 'Kopyalanamadı — metni elle seçin'; setTimeout(() => { b.textContent = '📋 Talebi kopyala'; }, 2200);
+    };
+    ov.querySelector('#ind-kod-wa').onclick = () => { try { window.open('https://wa.me/?text=' + encodeURIComponent(ov._talep), '_blank'); } catch (_e) { hata('WhatsApp açılamadı; “Talebi kopyala” ile yapıştırın.'); } };
     const ok = ov.querySelector('#ind-kod-ok');
     ok.onclick = async () => {
       const kod = String(ov.querySelector('#ind-kod-in').value || '').replace(/\D/g, '');
@@ -8181,6 +8201,7 @@ async function _finalizeAksiyonIc() {
       tip: 'satis'
     };
     try { const _pd = window.Prim && window.Prim.damga ? window.Prim.damga(saleRecord) : null; if (_pd) saleRecord.prim = _pd; } catch (_e) { /* V12: prim damgası satışı ASLA engellemez */ }
+    try { const _sr = window.Prim && window.Prim.sorunTara ? window.Prim.sorunTara(saleRecord) : null; if (_sr) saleRecord.sorun = _sr; } catch (_e) { /* V12.65: sorun tespiti satışı ASLA engellemez */ }
     sales.unshift(saleRecord);
     try { if (window.Prim && window.Prim.satisKutla) window.Prim.satisKutla(saleRecord); } catch (_e) { /* V12.46: kutlama satışı ASLA engellemez */ }
     try { localStorage.setItem('aygun_sales', JSON.stringify(sales)); } catch (_e) { console.warn('aygun_sales yerel yazım:', _e.message); }   // V11.36b: depolama dolsa bile satış yarıda kesilmesin
@@ -8889,6 +8910,7 @@ async function _satisRevizeKaydet(c) {
   const kayit = { ...eskiSale, urunler: basket.map(i => ({ ...i })), fiyat, method: c.odText, nakit: c.tahsilat, indirim: discountAmount, fiyatRev: rev,
     revizeler: [...(eskiSale.revizeler || []), { t: new Date(rev).toISOString(), u: currentUser?.Email || '-', eski: eskiT, yeni: yeniT }].slice(-20) };
   try { const _pd = window.Prim && window.Prim.damga ? window.Prim.damga(kayit) : null; if (_pd) kayit.prim = _pd; } catch (_e) { /* V12: damga yenilenemezse eskisi kalır */ }
+  try { const _sr = window.Prim && window.Prim.sorunTara ? window.Prim.sorunTara(kayit) : null; if (_sr) kayit.sorun = _sr; else delete kayit.sorun; } catch (_e) { /* yoksay */ }
   sales = sales.map(x => x.id === R.saleNo ? kayit : x);
   try { localStorage.setItem('aygun_sales', JSON.stringify(sales)); } catch (_e) { /* yoksay */ }
   try { const _m = JSON.parse(localStorage.getItem('aygun_salepdf') || '{}'); delete _m[R.saleNo]; localStorage.setItem('aygun_salepdf', JSON.stringify(_m)); } catch (_e) { /* yoksay */ }

@@ -908,3 +908,36 @@ export function mahsupHesapla(kayitlar, urunBul, opts) {
   const T = { destek: r2(satis.reduce((a, r) => a + r.destek, 0)), kacan: r2(satis.reduce((a, r) => a + r.kacan, 0)), personelInd: r2(satis.reduce((a, r) => a + r.personelInd, 0)), komTutar: r2(satis.reduce((a, r) => a + r.komTutar, 0)), satisSayisi: satis.length };
   return { satis, kalem, ozet, toplam: T };
 }
+
+// V12.65: ANLIK SORUN TESPITI — satis kaydedilirken calisir; bedelsiz urun, sepette elle dusulen tutar, anlasilan tutarda indirim,
+// ve secilebilir marka kampanyasi varken secilmemis olmasi. Kucuk indirimler (orn. %1,6) de dahildir.
+export function satisSorunlari(sale) {
+  const f = sale && sale.fiyat; if (!f) return null;
+  const kal = Array.isArray(f.kalemler) ? f.kalemler : [], urunler = Array.isArray(sale.urunler) ? sale.urunler : [];
+  const lt = Number(f.listeToplam) || kal.reduce((a, k) => a + (Number(k.liste) || 0) * (Number(k.adet) || 1), 0), list = [];
+  kal.forEach(k => { if ((Number(k.liste) || 0) > 0 && (Number(k.net) || 0) <= 0) list.push({ tip: 'bedelsiz', metin: 'Bedelsiz ürün: ' + String(k.urun || k.kod || ''), tutar: r2((Number(k.liste) || 0) * (Number(k.adet) || 1)) }); });
+  let elle = Math.max(0, Number(f.elleFiyatFarki) || 0);
+  if (!elle) elle = kal.reduce((a, k) => a + ((Number(k.elleFiyat) || 0) > 0 ? Math.max(0, ((Number(k.liste) || 0) - (Number(k.elleFiyat) || 0)) * (Number(k.adet) || 1)) : 0), 0);
+  const paz = Math.max(0, Number(f.pazarlik) || 0), alt = Math.max(0, Number(f.altIndirim) || 0), pi = Math.max(0, Number(f.personelInisiyatifiIndirim) || 0);
+  if (elle > 0) list.push({ tip: 'elle', metin: 'Sepette elle fiyat düşüldü', tutar: r2(elle) });
+  if (paz > 0) list.push({ tip: 'anlasilan', metin: 'Anlaşılan tutarda indirim', tutar: r2(paz) });
+  if (alt > 0) list.push({ tip: 'alt', metin: 'Alt indirim', tutar: r2(alt) });
+  const ind = pi > 0 ? pi : elle + paz + alt;
+  if (ind > 0 && !elle && !paz && !alt) list.push({ tip: 'indirim', metin: 'Personel indirimi', tutar: r2(ind) });
+  if (ind > 0) {   // secilebilir tek basina uygulanabilir marka kampanyasi (⎇ birlesen / 🔒 kilitli) varken secilmemis mi?
+    const ts = sale.ts ? new Date(sale.ts).getTime() : Date.now(), kb = c => c && (c.tip === 'kilitli' || c.tip === 'birlesen');
+    kal.forEach(k => {
+      const u = urunler.find(x => String(x.kod) === String(k.kod)) || {}, cs = Array.isArray(u._campaigns) ? u._campaigns : [];
+      const secili = (u._selectedCamps && Object.keys(u._selectedCamps).some(i => u._selectedCamps[i])) || /[⎇\u{1F512}]/u.test(String(k.kampanya || '')) || (Number(u._campDisc) || 0) > 0;
+      if (secili) return;
+      let en = null; cs.forEach(c => { if (kb(c) && (Number(c.esik) || 1) <= 1 && (!c.rol || c.rol === 'ANY') && (!c.sonTarih || new Date(c.sonTarih).getTime() >= ts - 86400000) && (Number(c.tutar) || 0) > ((en && en.tutar) || 0) && (Number(f.kampanyaIndirim) || 0) < Number(c.tutar)) en = c; });
+      if (en) list.push({ tip: 'kampanya', metin: 'Seçilebilir kampanya seçilmemiş: ' + String(en.metin || '').replace(/\s*\[[^\]]*\]\s*$/, ''), tutar: r2(Number(en.tutar)) });
+    });
+  }
+  if (!list.length) return null;
+  return { k: list, ind: r2(ind), yuzde: lt > 0 && ind > 0 ? r2(ind / lt * 100) : 0, t: Date.now() };
+}
+export function sorunUyariMetni(sale, s) {
+  const tl = v => Math.round(v).toLocaleString('tr-TR') + '₺', y = s && s.yuzde ? ' (%' + String(s.yuzde).replace('.', ',') + ')' : '';
+  return '⚠️ *Satış Uyarısı* — ' + String(sale && (sale.satisNo || sale.id) || '') + '\n' + (sale && sale.custName ? 'Müşteri: ' + sale.custName + '\n' : '') + (s ? s.k : []).map(x => '▪ ' + x.metin + ' −' + tl(x.tutar)).join('\n') + (s && s.ind > 0 ? '\n\nToplam indirim: *' + tl(s.ind) + '*' + y : '') + '\n\n_Lütfen indirim/kampanya durumunu yöneticiyle netleştirin._';
+}
