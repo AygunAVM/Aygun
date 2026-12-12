@@ -959,6 +959,7 @@ export function destekTur(t) {
   if (s === 'prim') return 'prim';
   return '';
 }
+export const destekHavuz = (id, kod) => String(id) + '~' + String(kod).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_');   // adet limiti ÜRÜN başına: aynı ID farklı ürünlerde ayrı sayaç
 export function destekHazirla(json) {
   const ham = Array.isArray(json) ? json : (json && Array.isArray(json.data) ? json.data : []), liste = [];
   for (const r of ham) {
@@ -967,7 +968,7 @@ export function destekHazirla(json) {
     const tutar = dsSayi(r.tutar != null ? r.tutar : r['Tutar (TL)']), puan = dsSayi(r.puan != null ? r.puan : r.Puan);
     const pt = String(r.puanTuru || r['Puan Türü'] || '').trim().toLocaleLowerCase('tr').replace(/ü/g, 'u').replace(/ı/g, 'i');
     if (tur !== 'prim' && !(tutar > 0)) continue; if (tur === 'prim' && !(puan > 0)) continue;
-    liste.push({ id, ad: String(r.ad || r.Ad || '').trim(), tur, kod, tutar, puan, mod: pt === 'tekil' ? 'tekil' : 'ek', limit: Math.max(0, Math.floor(dsSayi(r.limit != null ? r.limit : r['Adet limiti']))), arsiv: r.arsiv === true, aktif: r.aktif !== false, bas: dsTarih(r.bas || r['Başlangıç']), bit: dsTarih(r.bit || r['Bitiş']) });
+    liste.push({ id: destekHavuz(id, kod), grup: id, ad: String(r.ad || r.Ad || '').trim(), tur, kod, tutar, puan, mod: pt === 'tekil' ? 'tekil' : 'ek', limit: Math.max(0, Math.floor(dsSayi(r.limit != null ? r.limit : r['Adet limiti']))), arsiv: r.arsiv === true, aktif: r.aktif !== false, bas: dsTarih(r.bas || r['Başlangıç']), bit: dsTarih(r.bit || r['Bitiş']) });
   }
   return liste;
 }
@@ -990,7 +991,7 @@ export function destekAciklamaEkle(aciklama, kod, liste, sayac, gun) {
     if (destekDurum(liste, d, sayac, gun) !== 'aktif') continue;
     gor.add(d.id + d.kod);
     const kal = destekKalan(liste, d.id, sayac), lim = destekLimit(liste, d.id);
-    ek.push(d.id + ' ' + (d.tur === 'marka' ? '-' : '') + dsK(d.tutar) + (lim > 0 ? ' kalan ' + kal + '/' + lim : '') + (d.bit ? ' [' + dsGGAAYY(d.bit) + ']' : '') + (d.tur === 'marka' ? '⎇' : '⌗'));
+    ek.push(d.grup + ' ' + (d.tur === 'marka' ? '-' : '') + dsK(d.tutar) + (lim > 0 ? ' kalan ' + kal + '/' + lim : '') + (d.bit ? ' [' + dsGGAAYY(d.bit) + ']' : '') + (d.tur === 'marka' ? '⎇' : '⌗'));
   }
   if (!ek.length) return aciklama;
   const a = String(aciklama || '').trim();
@@ -1003,8 +1004,8 @@ export function destekKullanimi(urunler, liste) {
     const camps = u._campaigns || [], sel = u._selectedCamps || {}, adet = Number(u.adet) > 0 ? Number(u.adet) : 1;
     for (const ci of Object.keys(sel)) {
       if (!sel[ci]) continue; const c = camps[Number(ci)]; if (!c || !c.metin) continue;
-      const id = String(c.metin).trim().split(/\s+/)[0].toUpperCase(), d = (liste || []).find(x => x.id === id && String(x.kod) === String(u.kod) && x.tur !== 'prim');
-      if (d) o.push({ id, tur: d.tur, kod: String(u.kod), adet, tutar: Number(c.tutar) || d.tutar });
+      const id = String(c.metin).trim().split(/\s+/)[0].toUpperCase(), d = (liste || []).find(x => x.grup === id && String(x.kod) === String(u.kod) && x.tur !== 'prim');
+      if (d) o.push({ id: d.id, tur: d.tur, kod: String(u.kod), adet, tutar: Number(c.tutar) || d.tutar });
     }
   }
   return o;
@@ -1081,7 +1082,7 @@ export function destekYuklemeHazirla(rows, mevcut, bugun) {
   const ix = { id: bul('id'), ad: bul('ad'), tur: bul('tur'), kod: bul('urunkodu', 'kod'), tutar: bul('tutar'), lim: bul('adetlimiti', 'limit'), bas: bul('baslangic', 'bas'), bit: bul('bitis', 'bit') };
   if (ix.id < 0 || ix.tur < 0 || ix.kod < 0 || ix.tutar < 0 || ix.bit < 0) { out.hata = 'Ekstra indirimler sayfasında başlık anlaşılamadı (ID · Ad · Tür · Ürün kodu · Tutar · Adet limiti · Başlangıç · Bitiş).'; return out; }
   const mv = mevcut || [], harita = new Map(); mv.forEach((e, i) => { const k = destekAnahtar(e); if (!harita.has(k)) harita.set(k, i); });
-  const gor = new Set(), limitler = {};
+  const gor = new Set();
   for (let r = 1; r < rows.length; r++) {
     const h = rows[r] || [], hv = c => (c < 0 ? '' : h[c]), tx = c => String(hv(c) == null ? '' : hv(c)).trim();
     if (!h.some(x => String(x == null ? '' : x).trim() !== '')) continue;
@@ -1090,9 +1091,8 @@ export function destekYuklemeHazirla(rows, mevcut, bugun) {
     if (!id) mesaj = 'ID boş'; else if (tur !== 'firma' && tur !== 'marka') mesaj = 'Tür "Aygun" ya da "marka" olmalı'; else if (!kod) mesaj = 'Ürün kodu boş'; else if (!(tutar > 0)) mesaj = 'Tutar boş veya 0'; else if (!bit) mesaj = 'Bitiş tarihi boş/okunamadı'; else if (bit < bas) mesaj = 'Bitiş, başlangıçtan önce';
     const e = { id, ad: tx(ix.ad), tur, kod, tutar, limit, bas, bit, aktif: true }, k = destekAnahtar(e);
     if (!mesaj && gor.has(k)) mesaj = 'Aynı ID + ürün kodu dosyada iki kez';
-    if (!mesaj && limitler[id] != null && limitler[id] !== limit) mesaj = 'Aynı ID için adet limiti farklı (havuz ortak: ' + limitler[id] + ')';
     if (mesaj) { gor.add(k); out.liste.push({ durum: 'hata', satir: r + 1, e, mesaj }); out.ozet.hata++; continue; }   // hatalı satırın kaydı "dosyada yok" sayılmaz
-    gor.add(k); limitler[id] = limit;
+    gor.add(k);
     const idx = harita.has(k) ? harita.get(k) : -1;
     if (idx < 0) { out.liste.push({ durum: 'yeni', satir: r + 1, e, idx: -1 }); out.ozet.yeni++; continue; }
     const o = mv[idx], ayni = Number(o.tutar) === tutar && Number(o.limit || 0) === limit && o.bas === bas && o.bit === bit && o.tur === tur && (o.ad || '') === e.ad && !o.arsiv;

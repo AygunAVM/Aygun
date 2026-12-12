@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.76-20261212-0534';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.76-20261212-0534';
+import * as P from './prim.js?v=V12.77-20261212-1026';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.77-20261212-1026';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -1142,7 +1142,7 @@ const ozBitmis = e => ozArsivMi(e);
 function topluListe(tur) {   // 'p' | 'd'
   const T = taslak, dizi = tur === 'p' ? (T.ekstra || []) : (T.destekler || []), S = W._destekSayacGlobal || {}, L = dizi.map((e, i) => [e, i]);
   const satir = ([e, i]) => {
-    const [dk, dy] = ozDurum(e), an = tur + ':' + i, lim = tur === 'd' ? Number(e.limit) || 0 : 0, ku = tur === 'd' ? Number((S[e.id] && S[e.id].kullanilan) || 0) : 0;
+    const [dk, dy] = ozDurum(e), an = tur + ':' + i, lim = tur === 'd' ? Number(e.limit) || 0 : 0, ku = tur === 'd' ? Number((S[P.destekHavuz(e.id, e.kod)] && S[P.destekHavuz(e.id, e.kod)].kullanilan) || 0) : 0;
     const ad1 = tur === 'p' ? esc(e.kod || '?') : esc(e.id || '?') + ' · ' + esc(e.kod || '?'), ad2 = esc(urunAdi(e.kod) || 'Ürün listede yok') + (e.ad ? ' · ' + esc(e.ad) : '');
     const sag = tur === 'p' ? '<b>' + TL(e.tutar) + '</b> / adet<small>' + (e.mod === 'tekil' ? 'Tekil' : 'Üstüne') + '</small>' : '<b>' + TL(e.tutar) + '</b><small>' + (e.tur === 'marka' ? '🏭 Marka' : '🏷 Firma (feragat)') + (lim ? ' · ' + ku + '/' + lim : '') + '</small>';
     return '<label class="oz-sat oz-' + dk + '"><input type="checkbox" data-pa-ozsec="' + an + '"' + (ozSec.has(an) ? ' checked' : '') + '><span class="oz-k"><b>' + ad1 + '</b><small>' + ad2 + '</small></span><span class="oz-t">' + esc(e.bas || '…') + '<br>' + esc(e.bit || '…') + '</span><span class="oz-p">' + sag + '</span><span class="oz-d">' + dy + '</span><button type="button" class="oz-duzelt" data-pa-ozduzen="' + an + '" title="Düzelt" aria-label="Düzelt">✏️</button></label>';
@@ -1158,7 +1158,7 @@ function topluHtml() {
     + '<p class="pa-not"><b>1)</b> Şablonu indir: <b>mevcut kampanyalar dolu gelir</b> (1. sayfa Prim, 2. sayfa Ekstra indirimler). <b>2)</b> Excel\'de düzelt / satır ekle. <b>3)</b> Yükle: yeni, değişen, aynı ve <b>dosyada olmayanlar</b> önizlemede görünür; dosyada olmayanlar isteğe bağlı olarak <b>arşive alınır</b>. Kalıcı olması için en alttaki <b>Kaydet</b>\'e basın.</p>'
     + '<div class="oz-yuk"><button type="button" class="pa-btn gri" id="pa-oz-sablon">📄 Şablonu indir (mevcutlarla)</button><input type="file" id="pa-oz-dosya" accept=".xlsx" class="pa-giris"><button type="button" class="pa-btn" id="pa-oz-yukle">📤 Yükle ve önizle</button></div>' + (ozYuk ? ozYukHtml() : '')
     + elleEkleBar() + '<div class="oz-secili"><span id="pa-oz-say">' + ozSec.size + ' seçili</span> · satırları işaretleyip ilgili bölümün düğmelerini kullanın</div>'
-    + topluListe('p') + topluListe('d') + '<p class="pa-not" style="margin-top:8px">🏷 <b>Firma (feragat)</b> karlılıktan verilen özel fiyattır, mahsup faturasına girmez, "karlılık feragatı" raporunda görünür. 🏭 <b>Marka</b> sübvansiyonu mahsup raporuna girer. Adet limiti ID başına ortak havuzdur (mağaza geneli).</p></div>';
+    + topluListe('p') + topluListe('d') + '<p class="pa-not" style="margin-top:8px">🏷 <b>Firma (feragat)</b> karlılıktan verilen özel fiyattır, mahsup faturasına girmez, "karlılık feragatı" raporunda görünür. 🏭 <b>Marka</b> sübvansiyonu mahsup raporuna girer. Adet limiti ÜRÜN başınadır (ID kampanya adıdır; mağaza geneli sayılır).</p></div>';
 }
 function ozOnTablo(y, ad, baslik) {
   if (!y) return '';
@@ -1215,7 +1215,7 @@ function duzenHtml() {
   let h = '<div class="pa-kart pa-kaydir pa2-ozel" id="pa-oz-form"><h4>✏️ ' + (ozDuzenYeni ? 'Yeni kayıt' : 'Kaydı düzelt') + ' — ' + tr + '</h4><div class="pa2-oz-k"><div class="pa2-oz-ust"><span class="pa2-oz-yildiz">' + ik + '</span>' + onoff(yol('aktif'), e.aktif !== false, 'Aktif') + '</div>'
     + '<button type="button" class="pa2-urunsec" data-pa-urunsec="' + ozDuzen + '">' + (e.kod ? '<span class="pa2-us-kod">' + esc(e.kod) + '</span><span class="pa2-us-ad">' + esc(urunAdi(e.kod) || 'Ürün listede yok') + '</span><span class="pa2-us-prim">' + normalPrimYazi(e.kod) + '</span>' : '<span class="pa2-us-bos">🔎 Ürün seç (kod, ad veya gam ile ara)</span>') + '<span class="pa2-us-ok">›</span></button>';
   if (g === 'd') {
-    h += '<div class="pa2-oz-g"><label><small>Destek türü</small><select class="pa-giris" data-pa-yol="' + J('tur') + '" data-pa-metin="1" data-pa-yeniden="1"><option value="firma"' + (e.tur !== 'marka' ? ' selected' : '') + '>🏷 Aygun (firma)</option><option value="marka"' + (e.tur === 'marka' ? ' selected' : '') + '>🏭 Marka sübvansiyonu</option></select></label><label><small>ID (aynı ID = ortak limit)</small>' + metin(yol('id'), e.id, 'AYGOZEL') + '</label></div>'
+    h += '<div class="pa2-oz-g"><label><small>Destek türü</small><select class="pa-giris" data-pa-yol="' + J('tur') + '" data-pa-metin="1" data-pa-yeniden="1"><option value="firma"' + (e.tur !== 'marka' ? ' selected' : '') + '>🏷 Aygun (firma)</option><option value="marka"' + (e.tur === 'marka' ? ' selected' : '') + '>🏭 Marka sübvansiyonu</option></select></label><label><small>ID (kampanya adı; limit ürün başınadır)</small>' + metin(yol('id'), e.id, 'AYGOZEL') + '</label></div>'
       + '<div class="pa2-oz-g" style="grid-template-columns:1fr"><label><small>Ad (satış ekranı rozetinde görünür)</small>' + metin(yol('ad'), e.ad, 'Yıl sonu özel fiyat') + '</label></div>';
   } else h += '<div class="pa2-oz-g" style="grid-template-columns:1fr"><label><small>Açıklama (opsiyonel)</small>' + metin(yol('ad'), e.ad, 'Kampanya adı') + '</label></div>';
   h += '<div class="pa2-oz-g"><label><small>Başlangıç</small>' + metin(yol('bas'), e.bas, '', 'date') + '</label><label><small>Bitiş</small>' + metin(yol('bit'), e.bit, '', 'date') + '</label></div>';

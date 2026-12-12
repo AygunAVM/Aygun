@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.76-20261212-0534';
+const APP_BUILD_VERSION = 'V12.77-20261212-1026';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -8327,7 +8327,7 @@ async function _finalizeAksiyonIc() {
       if (_dk.length) {
         saleRecord.destekKullanim = _dk;
         const _ds = {}; _dk.forEach(x => { _ds[x.id] = (_ds[x.id] || 0) + x.adet; });
-        const _dm = Object.keys(_ds).filter(id => { const k = window.Prim.destekKalan(_destekListe, id, _destekSayac); return k != null && k < _ds[id]; }).map(id => ({ tip: 'destek', metin: 'Destek limiti aşıldı: ' + id, tutar: 0 }));
+        const _dm = Object.keys(_ds).filter(id => { const k = window.Prim.destekKalan(_destekListe, id, _destekSayac); return k != null && k < _ds[id]; }).map(id => ({ tip: 'destek', metin: 'Destek limiti aşıldı: ' + String(id).replace('~', ' · '), tutar: 0 }));
         if (_dm.length) saleRecord.sorun = { ...(saleRecord.sorun || { ind: 0, yuzde: 0 }), k: ((saleRecord.sorun && saleRecord.sorun.k) || []).concat(_dm), t: Date.now() };
       }
     } catch (_e) { /* V12.66: destek hesabı satışı ASLA engellemez */ }
