@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.65-20261210-1339';
+const APP_BUILD_VERSION = 'V12.76-20261212-0534';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -511,11 +511,11 @@ function _fbSerialize(obj) {
 const _FETCH_TTL_MS = 45 * 60 * 1000; // Rev 11.8: 4 dk → 15 dk (Firestore okuma tasarrufu; 'Yenile' düğmesi TTL'i atlar)
 
 function _fetchIsFresh(tsKey) {
-  const ts = Number(localStorage.getItem(tsKey) || 0);
+  let ts = 0; try { ts = Number(localStorage.getItem(tsKey) || 0); } catch (_e) { ts = 0; }
   return ts > 0 && (Date.now() - ts) < _FETCH_TTL_MS;
 }
 function _markFetched(tsKey) {
-  localStorage.setItem(tsKey, String(Date.now()));
+  try { localStorage.setItem(tsKey, String(Date.now())); } catch (_e) { /* depolama dolu/kapalı: sadece önbellek işaretlenemedi */ }
 }
 
 async function fetchProposalsOnce(force = false) {
@@ -2300,6 +2300,7 @@ async function loadData() {
     checkChanges(json);
     renderTable();
     updateCartUI();
+    destekYukle();   // V12.66
     // Trend ve kategori panellerini hazırla
     setTimeout(() => {
       try { renderTrendCards(); } catch (e) { /* yoksay */ }
@@ -2325,6 +2326,83 @@ async function loadData() {
   _profilDinle();
 }
 
+
+// ═══ V12.66/V12.74 — DESTEKLER (Admin → Prim → Özel ürün primi → Toplu yönetim; prim ayarı meta/primAyarlar.destekler) ═══
+// firma (⌗, karlılık feragatı) ve marka (⎇, sübvansiyon) destekleri ürün Açıklama'sına kampanya söz dizimiyle eklenir;
+// prim destekleri prim ayarına (AYAR.ekstra, kaynak:'excel') eklenir. Adet limiti MAĞAZA GENELİ: Firestore destekSayac/{ID}.
+let _destekListe = [], _destekSayac = {};
+async function destekYukle() {
+  try {
+    if (_db && currentUser) { const sn = await getDocs(collection(_db, 'destekSayac')); const o = {}; sn.forEach(d => { o[d.id] = d.data(); }); _destekSayac = o; }
+  } catch (e) { console.warn('destekSayac:', e && e.message); }
+  destekUygula(0);
+}
+window.destekYenile = () => { destekYukle(); };   // prim ayarı (destekler) yüklenince/kaydedilince çağrılır
+function destekUygula(deneme) {
+  const D = window.Prim;
+  if (!D || !D.destekListe) { if ((deneme || 0) < 40) setTimeout(() => destekUygula((deneme || 0) + 1), 250); return; }
+  try {
+    _destekListe = D.destekListe();
+    window._destekListeGlobal = _destekListe; window._destekSayacGlobal = _destekSayac;
+    const gun = D.bugun(); let degisti = false;
+    (allProducts || []).forEach(it => {
+      const kk = Object.keys(it).find(k => norm(k) === 'kod') || 'kod', dk = Object.keys(it).find(k => norm(k) === 'aciklama') || 'Aciklama';   // ürün alanları Kod/Aciklama (büyük harfli) olabilir
+      if (it._acikOrj === undefined) it._acikOrj = it[dk] || '';
+      const yeni = D.destekAciklamaEkle(it._acikOrj, it[kk], _destekListe, _destekSayac, gun);
+      if (yeni !== (it[dk] || '')) { it[dk] = yeni; it._campaigns = null; degisti = true; }
+    });
+    try { if (degisti && typeof renderTable === 'function') renderTable(); } catch (_e) { /* yoksay */ }
+  } catch (e) { console.warn('destek uygula:', e && e.message); }
+}
+function destekKullanimHesapla(urunler) {
+  try { const D = window.Prim; return D && D.destekKullanimi ? D.destekKullanimi(urunler, _destekListe) : []; } catch (_e) { return []; }
+}
+// Satış kaydından sonra sayaç düşer (aynı satış ikinci kez saymaz). Limit aşıldıysa satış engellenmez, sorunlu satış olarak işaretlenir.
+async function destekSayacIsle(sale) {
+  const ku = sale && sale.destekKullanim; if (!ku || !ku.length || !_db) return;
+  const top = {}; ku.forEach(x => { top[x.id] = (top[x.id] || 0) + (Number(x.adet) || 1); });
+  const asilan = [];
+  for (const id of Object.keys(top)) {
+    const ref = doc(_db, 'destekSayac', id), lim = window.Prim.destekLimit(_destekListe, id);
+    try {
+      await runTransaction(_db, async tx => {
+        const sn = await tx.get(ref), v = sn.exists() ? sn.data() : { kullanilan: 0, satislar: {} };
+        if (v.satislar && v.satislar[sale.id] != null) return;
+        const yeni = (Number(v.kullanilan) || 0) + top[id];
+        if (lim > 0 && yeni > lim) asilan.push({ id, lim, yeni });
+        tx.set(ref, { kullanilan: yeni, satislar: { ...(v.satislar || {}), [sale.id]: top[id] }, t: Date.now() });
+      });
+      _destekSayac[id] = { ...(_destekSayac[id] || {}), kullanilan: ((_destekSayac[id] && _destekSayac[id].kullanilan) || 0) + top[id] };
+    } catch (e) { console.warn('destek sayaç:', id, e && e.message); }
+  }
+  if (asilan.length) {
+    try {
+      const k = asilan.map(a => ({ tip: 'destek', metin: 'Destek limiti aşıldı: ' + a.id + ' (limit ' + a.lim + ', bu satışla ' + a.yeni + ')', tutar: 0 }));
+      const mev = sale.sorun && Array.isArray(sale.sorun.k) ? sale.sorun.k.filter(x => x.tip !== 'destek') : [];
+      await updateDoc(doc(_db, 'sales', sale.id), { sorun: { ...(sale.sorun || {}), k: mev.concat(k), t: Date.now() } });
+    } catch (e) { console.warn('destek sorun işareti:', e && e.message); }
+  }
+  destekUygula(0);
+}
+window._destekIade = async (saleNo, iade) => {
+  try {
+    const sn = await getDoc(doc(_db, 'sales', saleNo)); if (!sn.exists()) return;
+    const sale = { ...sn.data(), id: saleNo }, ku = sale.destekKullanim; if (!ku || !ku.length) return;
+    if (!iade) { await destekSayacIsle(sale); return; }
+    const ids = [...new Set(ku.map(x => x.id))];
+    for (const id of ids) {
+      const ref = doc(_db, 'destekSayac', id);
+      await runTransaction(_db, async tx => {
+        const s2 = await tx.get(ref); if (!s2.exists()) return; const v = s2.data(), a = v.satislar && v.satislar[saleNo]; if (a == null) return;
+        const yeniMap = { ...v.satislar }; delete yeniMap[saleNo];
+        tx.set(ref, { kullanilan: Math.max(0, (Number(v.kullanilan) || 0) - a), satislar: yeniMap, t: Date.now() });
+      });
+    }
+    destekYukle();
+  } catch (e) { console.warn('destek iade:', e && e.message); }
+};
+setInterval(() => { try { if (currentUser) destekYukle(); } catch (_e) { /* yoksay */ } }, 300000);
+
 // ─── TABLO ──────────────────────────────────────────────────────
 
 // ─── FİYAT GÖSTER — Blur Açma + Oturum Takibi ──────────────────
@@ -2338,6 +2416,7 @@ function fiyatGoster(el, urunAdi, fiyat) {
   if (!el) return;
   el.textContent = fiyat ? fmt(fiyat) : '—'; // fmt() iOS-safe
   el.classList.remove('price-blur');
+  try { const _tr = el.closest('tr'); if (_tr) _tr.querySelectorAll('.sig-fy.sig-gizli').forEach(x => { x.textContent = x.dataset.fy; x.classList.remove('sig-gizli'); }); } catch (_e) { /* V12.66 */ }
   el.style.cursor = 'default';
   el.removeAttribute('onclick');
 
@@ -2720,7 +2799,7 @@ function renderTable(searchVal) {
     const tr = document.createElement('tr');
     tr.innerHTML = 
       '<td class="td-add-cell">' + btnHtml + '</td>' +
-      '<td>' + sigortaRozetHtml(u) + '<span class="product-name">' + (u[urunKey]||'') + '</span>' + (window.Prim ? window.Prim.rozet(u.Kod) : '') + (u._campAraRol ? _rolRozetHTML(u._campAraRol) : '') + (u[descKey]?_campRozetHtml(u[descKey]):'') + '</td>' +
+      '<td>' + sigortaRozetHtml(u, isSahaPersonel() || isDestek()) + '<span class="product-name">' + (u[urunKey]||'') + '</span>' + (window.Prim ? window.Prim.rozet(u.Kod) : '') + destekRozetHtml(u) + (u._campAraRol ? _rolRozetHTML(u._campAraRol) : '') + (((u._acikOrj !== undefined ? u._acikOrj : u[descKey]) && (u._acikOrj !== undefined ? u._acikOrj : u[descKey]) !== '-') ? _campRozetHtml(u._acikOrj !== undefined ? u._acikOrj : u[descKey]) : '') + '</td>' +
       '<td class="' + sc + '">' + stok + '</td>' +
       (isSahaPersonel() || isDestek()
         ? ('<td class="td-price price-blur td-nakit-wrap" data-urun="' + (u[urunKey]||'').replace(/"/g,'&quot;') + '" data-fiyat="' + (u.Nakit||0) + '" onclick="_fyGos(this)">Göster</td>' +
@@ -4169,12 +4248,53 @@ function sigortaSecimHtml(item, idx) {
     + ops.map(o => btn(o.yil, '🛡 SC+ ' + o.yil + 'Y <i>·</i> <b>' + fmt(o.paket) + '</b>', item._sigorta === o.yil, (o.yil === 1 ? 'Ekran Koruma (1 Yıl)' : 'Kazaen Kırılma (2 Yıl)'))).join('') + '</div>';
 }
 // V11.90: ana ürün listesinde sigortası olan (geçerli Bitiş + paket) cihaz için küçük 🛡 rozeti
-function sigortaRozetHtml(p) {
+function sigortaRozetHtml(p, gizli) {
   const ops = sigortaSecenekleriP(p); if (!ops.length) return '';
-  const ip = ops.map(o => 'SC+ ' + o.yil + 'Y (' + (o.yil === 1 ? 'Ekran' : 'Kırılma') + ') ' + fmt(o.paket)).join(' · ');
-  return '<span class="sig-rozet" title="Sigorta paketi var: ' + ip.replace(/"/g, '') + '">🛡 SC+</span>';
+  // V12.69: fiyat satırda görünmez; rozete dokununca paket fiyatları açılır
+  const veri = encodeURIComponent(JSON.stringify(ops.map(o => ({ y: o.yil, t: o.yil === 1 ? 'Ekran koruma' : 'Kırılma güvencesi', f: fmt(o.paket) }))));
+  return '<button type="button" class="sig-rozet sig-tikla" data-sc="' + veri + '" aria-label="SC+ paket fiyatları">🛡 SC+ <i>›</i></button>';
 }
 // ═══ /V11.89 ═══
+// V12.69: destek rozeti (firma = ÖZEL FİYAT, marka = MARKA DESTEĞİ). Tutar rozette görünmez; dokununca açılır.
+function destekRozetHtml(u) {
+  try {
+    const D = window.Prim, L = window._destekListeGlobal || [], S = window._destekSayacGlobal || {};
+    if (!D || !D.destekDurum || !L.length || u == null) return '';
+    const kk = Object.keys(u).find(k => norm(k) === 'kod'); const kod = kk ? String(u[kk]) : ''; if (!kod) return '';
+    const gun = D.bugun(), out = [];
+    L.forEach(d => {
+      if (d.tur === 'prim' || String(d.kod) !== kod || D.destekDurum(L, d, S, gun) !== 'aktif') return;
+      const lim = D.destekLimit(L, d.id), kal = D.destekKalan(L, d.id, S);
+      const v = encodeURIComponent(JSON.stringify({ id: d.id, ad: d.ad, tur: d.tur, tutar: fmt(d.tutar), kalan: kal, lim: lim, bit: d.bit }));
+      out.push('<button type="button" class="dz dz-' + d.tur + '" data-dz="' + v + '" aria-label="Destek detayı"><span class="dz-ik">' + (d.tur === 'marka' ? '◆' : '✦') + '</span><span class="dz-ad">' + _esc(d.ad || (d.tur === 'marka' ? 'Marka Desteği' : 'Özel Fiyat')) + '</span>' + (lim > 0 ? '<span class="dz-kal">' + kal + '/' + lim + '</span>' : '') + '</button>');
+    });
+    return out.join('');
+  } catch (_e) { return ''; }
+}
+document.addEventListener('click', function (e) {
+  const b = e.target.closest && e.target.closest('.dz, .sig-tikla'); if (!b) return;
+  e.stopPropagation(); e.preventDefault(); const acikti = document.getElementById('cz-pop') && document.getElementById('cz-pop')._kaynak === b; _czKapat(); if (acikti) return;
+  let h = '';
+  try {
+    if (b.classList.contains('dz')) {
+      const d = JSON.parse(decodeURIComponent(b.dataset.dz)), bt = d.bit ? d.bit.slice(8, 10) + '.' + d.bit.slice(5, 7) + '.' + d.bit.slice(0, 4) : '';
+      h = '<div class="cz-ust"><b>' + (d.tur === 'marka' ? '◆ ' : '✦ ') + _esc(d.ad || (d.tur === 'marka' ? 'Marka desteği' : 'Özel fiyat')) + '</b><button type="button" class="cz-x-btn" aria-label="Kapat">✕</button></div>'
+        + '<div class="dz-pop dz-pop-' + d.tur + '"><div class="dz-pop-t">−' + _esc(d.tutar) + ' ₺</div><div class="dz-pop-a">' + (d.tur === 'marka' ? 'Marka desteği' : 'Özel fiyat') + '</div>'
+        + '<div class="dz-pop-s">' + (d.lim > 0 ? '<span>Kalan <b>' + d.kalan + ' / ' + d.lim + '</b> adet</span>' : '<span>Adet sınırı yok</span>') + (bt ? '<span>' + bt + '\'e kadar</span>' : '') + '</div>'
+        + '<div class="dz-pop-n">Sepette <b>kampanyalar</b> bölümünden seçilir; seçince fiyattan düşer.</div></div>';
+    } else {
+      const o = JSON.parse(decodeURIComponent(b.dataset.sc));
+      h = '<div class="cz-ust"><b>🛡 SC+ paket fiyatları</b><button type="button" class="cz-x-btn" aria-label="Kapat">✕</button></div>'
+        + '<div class="dz-pop">' + o.map(x => '<div class="sc-sat"><div><b>' + x.y + ' yıl</b><small>' + _esc(x.t) + '</small></div><span>' + _esc(x.f) + ' ₺</span></div>').join('') + '<div class="dz-pop-n">Paket fiyatı cihaz + sigorta toplamıdır; sepette seçilir.</div></div>';
+    }
+  } catch (_e) { return; }
+  const p = document.createElement('div'); p.id = 'cz-pop'; p._kaynak = b; p.innerHTML = h;
+  p.addEventListener('click', ev => { if (ev.target.closest('.cz-x-btn')) _czKapat(); });
+  document.body.appendChild(p);
+  const r = b.getBoundingClientRect(), ph = p.offsetHeight;
+  p.style.top = (r.bottom + 6 + ph > innerHeight ? Math.max(8, r.top - ph - 6) : r.bottom + 6) + 'px';
+}, true);
+
 
 // ─── GLOBAL GRUP HESAPLAMA MOTORU ──────────────────────────────
 // Kurallar:
@@ -8202,11 +8322,21 @@ async function _finalizeAksiyonIc() {
     };
     try { const _pd = window.Prim && window.Prim.damga ? window.Prim.damga(saleRecord) : null; if (_pd) saleRecord.prim = _pd; } catch (_e) { /* V12: prim damgası satışı ASLA engellemez */ }
     try { const _sr = window.Prim && window.Prim.sorunTara ? window.Prim.sorunTara(saleRecord) : null; if (_sr) saleRecord.sorun = _sr; } catch (_e) { /* V12.65: sorun tespiti satışı ASLA engellemez */ }
+    try {   // V12.66: kullanılan destekler + yerel önbellekte limit zaten dolmuşsa sorunlu satış
+      const _dk = destekKullanimHesapla(saleRecord.urunler);
+      if (_dk.length) {
+        saleRecord.destekKullanim = _dk;
+        const _ds = {}; _dk.forEach(x => { _ds[x.id] = (_ds[x.id] || 0) + x.adet; });
+        const _dm = Object.keys(_ds).filter(id => { const k = window.Prim.destekKalan(_destekListe, id, _destekSayac); return k != null && k < _ds[id]; }).map(id => ({ tip: 'destek', metin: 'Destek limiti aşıldı: ' + id, tutar: 0 }));
+        if (_dm.length) saleRecord.sorun = { ...(saleRecord.sorun || { ind: 0, yuzde: 0 }), k: ((saleRecord.sorun && saleRecord.sorun.k) || []).concat(_dm), t: Date.now() };
+      }
+    } catch (_e) { /* V12.66: destek hesabı satışı ASLA engellemez */ }
     sales.unshift(saleRecord);
     try { if (window.Prim && window.Prim.satisKutla) window.Prim.satisKutla(saleRecord); } catch (_e) { /* V12.46: kutlama satışı ASLA engellemez */ }
     try { localStorage.setItem('aygun_sales', JSON.stringify(sales)); } catch (_e) { console.warn('aygun_sales yerel yazım:', _e.message); }   // V11.36b: depolama dolsa bile satış yarıda kesilmesin
     _obEkle(saleNo, { sale: JSON.parse(JSON.stringify(_fbSerialize(saleRecord))), svk: svk && svk.ok ? { veri: JSON.parse(JSON.stringify(svk.veri)), not: extraNote || '' } : null, gk: _gk.ok ? JSON.parse(JSON.stringify(pdfData)) : null });   // V11.61: önce yerel yedek
     const _salesSoz = fbSaveSale(saleRecord);
+    _salesSoz.then(r => { if (r && r.ok) destekSayacIsle(saleRecord); }).catch(() => {});   // V12.66
     if (_gk.ok) { gonderimKuyrugunaEkle(saleRecord, pdfData).catch(e => { console.warn('gönderim kuyruğu:', e && e.message); try { showToast('Satış kaydedildi ama WhatsApp gönderim kuyruğuna eklenemedi.', 'warn'); } catch (_e) { /* yoksay */ } }); }
     else { try { showToast('Belge WhatsApp kuyruğuna alınmadı: ' + _gk.neden, 'info'); } catch (_e) { /* yoksay */ } }
     // ✅ Rev 10.0: sevkiyat kaydı (aynı SAT-no ile) — hata satışı engellemez
