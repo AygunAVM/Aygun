@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.81-20261212-2015';
+const APP_BUILD_VERSION = 'V12.87-20261213-1341';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -1281,6 +1281,105 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 });
 
+// V12.82: aynı müşteriye ikinci teklif → eskisi yenisiyle DEĞİŞİR (listede tek güncel teklif kalır)
+
+// V12.86: ❖ (proje) kampanya kontrolü — ödeme firmaya 3P; indirim bu tutardan düşülemez
+async function teklifProjeKontrol(altInd, ekInd, dis) {
+  try {
+    if (!window.Teklifler) return true;
+    const r = window.Teklifler.projeKontrol(basket, abakusSelection, dis && dis.liste, ekInd, altInd);
+    if (r.engel.length) { await ayAlert('⛔ ' + r.engel.join('\n')); return false; }
+    if (r.uyari.length) return await ayConfirm('⚠️ ' + r.uyari.join('\n\n') + '\n\nYine de teklif kaydedilsin mi?');
+  } catch (_e) { /* kontrol kritik değil */ }
+  return true;
+}
+async function teklifTekrarKontrol(phone) {
+  window._teklifDegisecek = null;
+  if (window._duzenTeklif && window._duzenTeklif.id && proposals.some(x => x.id === window._duzenTeklif.id && x.durum === 'bekliyor')) { window._teklifDegisecek = [window._duzenTeklif.id]; return true; }   // V12.84: düzenleme sorulmadan eskisinin yerine geçer
+  const tn = _telNorm(phone); if (!tn) return true;
+  const me = currentUser?.Email || '';
+  const bek = proposals.filter(p => p.durum === 'bekliyor' && !isExpired(p) && (p.telNorm || _telNorm(p.phone)) === tn);
+  if (!bek.length) return true;
+  const benim = bek.filter(p => p.user === me), baskasi = bek.filter(p => p.user !== me);
+  if (benim.length) {
+    const e = benim[0], gun = new Date(e.ts).toLocaleDateString('tr-TR');
+    const ok = await ayConfirm('Bu telefon için bekleyen teklifiniz var (' + gun + ', ' + (e.urunler || []).length + ' ürün).\n\nEskisi iptal edilip yeni teklif onun yerine kaydedilsin mi?');
+    if (!ok) return false;
+    window._teklifDegisecek = benim.map(p => p.id);
+  } else if (baskasi.length) {
+    const ok = await ayConfirm('Bu müşteriye ' + String(baskasi[0].user || '').split('@')[0] + ' tarafından da bekleyen bir teklif verilmiş.\n\nYine de yeni teklif kaydedilsin mi?');
+    if (!ok) return false;
+  }
+  return true;
+}
+// V12.82: teklifi bugün / yarın dolan personele uyarı (günde bir kez toast; listede rozet)
+function teklifSureGun(p) { if (!p || p.durum !== 'bekliyor' || !p.sureBitis) return 99; const b = new Date(p.sureBitis), t = new Date(); b.setHours(0, 0, 0, 0); t.setHours(0, 0, 0, 0); return Math.round((b - t) / 86400000); }
+function teklifSureUyari() {
+  try {
+    const me = currentUser?.Email || ''; if (!me) return;
+    const ben = proposals.filter(p => p.user === me && p.durum === 'bekliyor' && !isExpired(p));
+    const bugun = ben.filter(p => teklifSureGun(p) <= 0).length, yarin = ben.filter(p => teklifSureGun(p) === 1).length;
+    if (!bugun && !yarin) return;
+    const k = 'teklifUyari_' + new Date().toISOString().slice(0, 10) + '_' + bugun + '_' + yarin; let g = false;
+    try { g = !!sessionStorage.getItem(k); sessionStorage.setItem(k, '1'); } catch (_e) { /* yoksay */ }
+    if (g) return;
+    showToast('⏰ ' + (bugun ? bugun + ' teklifinizin BUGÜN son günü' : '') + (bugun && yarin ? ', ' : '') + (yarin ? yarin + ' teklifinizin yarın son günü' : '') + '. Müşteriyi arayın!', 'warning');
+  } catch (_e) { /* uyarı kritik değil */ }
+}
+// V12.85: teklif geçerlilik tarihi, sepetteki seçili kampanyanın bitişinden sonraysa uyarı listesi
+function teklifKampUyarilari(sureIso) {
+  const out = []; if (!sureIso) return out; const son = new Date(sureIso).getTime();
+  (basket || []).forEach(u => {
+    if (!u._campaigns || !u._selectedCamps) return;
+    Object.keys(u._selectedCamps).forEach(ci => {
+      const c = u._selectedCamps[ci] && u._campaigns[Number(ci)]; if (!c || !c.metin) return;
+      const m = /\[(\d{2})\.(\d{2})\.(\d{2,4})\]\s*$/.exec(String(c.metin)); if (!m) return;
+      const y = m[3].length === 2 ? 2000 + +m[3] : +m[3], b = new Date(y, +m[2] - 1, +m[1], 23, 59, 59).getTime();
+      if (son > b) out.push((u.urun || u.kod || 'Ürün') + ': ' + String(c.metin).replace(/\s*kalan\s+\d+\/\d+/i, '').replace(/\s*\[[^\]]*\]\s*$/, '').trim().slice(0, 40) + ' kampanyası ' + m[1] + '.' + m[2] + '.' + y + ' tarihinde bitiyor');
+    });
+  });
+  return out;
+}
+async function teklifKampKontrol(sureIso) {
+  const l = teklifKampUyarilari(sureIso); if (!l.length) return true;
+  return await ayConfirm('⚠️ Teklif geçerlilik tarihi, bazı kampanyaların bitişinden sonra:\n\n' + l.slice(0, 6).join('\n') + '\n\nKampanya bitince fiyat değişebilir. Yine de bu tarihle kaydedilsin mi?');
+}
+document.addEventListener('change', ev => { if (!ev.target || ev.target.id !== 'teklif-sure-bitis' || !ev.target.value) return; const l = teklifKampUyarilari(_gunSonu(ev.target.value)); if (l.length) showToast('⚠️ ' + l[0] + (l.length > 1 ? ' (+' + (l.length - 1) + ' ürün daha)' : ''), 'warning'); });
+// V12.84: MÜŞTERİ KARTI — teklif düzenlenirken müşteri bilgisi sepetten bağımsız tutulur; taslak yazılanlar da korunur
+const _htmlCoz = t => String(t == null ? '' : t).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+window._duzenTeklif = (() => { try { return JSON.parse(localStorage.getItem('aygun_duzen') || 'null'); } catch (_e) { return null; } })();
+function duzenBaslat(p) {
+  window._duzenTeklif = { id: p.id, user: p.user, ts: p.ilkTs || p.ts, custName: p.custName || '', phone: p.phone || '', sureBitis: p.sureBitis || '', gizlilik: p.gizlilik || 'acik', not: p.not || '' };
+  try { localStorage.setItem('aygun_duzen', JSON.stringify(window._duzenTeklif)); } catch (_e) { /* yoksay */ }
+  _revizeBaslik();
+}
+// V12.86: sepet notu — sepet ekranında yazılır, teklifin 'not' alanına gider (Düzenle ile geri gelir)
+window.sepetNotYaz = function (v) { try { localStorage.setItem('aygun_sepet_not', v || ''); const e = document.getElementById('extra-info'); if (e) e.value = v || ''; } catch (_e) { /* yoksay */ } };
+function sepetNotKur(v) { const t = document.getElementById('sepet-not'); if (t) t.value = v || ''; try { localStorage.setItem('aygun_sepet_not', v || ''); } catch (_e) { /* yoksay */ } }
+function musteriDoldur() {
+  try { const sn = localStorage.getItem('aygun_sepet_not') || '', e = document.getElementById('extra-info'); if (e && !e.value && sn) e.value = sn; } catch (_e) { /* yoksay */ }   // aksiyon penceresi açılırken: düzenlenen teklifin ya da yarım kalan taslağın bilgisi
+  const n = document.getElementById('cust-name'), t = document.getElementById('cust-phone'), D = window._duzenTeklif; let tk = null;
+  try { tk = JSON.parse(localStorage.getItem('aygun_musteri_taslak') || 'null'); if (tk && Date.now() - tk.ts > 2 * 3600 * 1000) tk = null; } catch (_e) { tk = null; }
+  if (D) {
+    if (n && !n.value && D.custName && D.custName !== '-') n.value = _htmlCoz(D.custName);
+    if (t && !t.value) t.value = D.phone || '';
+    const nt = document.getElementById('extra-info'); if (nt && !nt.value && D.not) nt.value = D.not;
+    const sb = document.getElementById('teklif-sure-bitis'); if (sb && !sb.value && D.sureBitis) sb.value = String(D.sureBitis).slice(0, 10);
+  } else if (tk) { if (n && !n.value) n.value = tk.ad || ''; if (t && !t.value) t.value = tk.tel || ''; }
+}
+document.addEventListener('input', ev => { const i = ev.target && ev.target.id; if (i !== 'cust-name' && i !== 'cust-phone') return; try { localStorage.setItem('aygun_musteri_taslak', JSON.stringify({ ad: (document.getElementById('cust-name') || {}).value || '', tel: (document.getElementById('cust-phone') || {}).value || '', ts: Date.now() })); } catch (_e) { /* yoksay */ } });
+// V12.84: FIRSAT SATIŞI sayacı — teklifi en az 1 gün sonra satışa dönen kayıtlar (teklifi veren personele yazılır)
+window.firsatSayac = function () {
+  const me = currentUser?.Email || '', t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  const L = proposals.filter(p => p.takipSatisi && p.user === me && p.durum === 'satisDondu'), at = p => new Date(p.satisTs || p.sonDurumTs || p.ts).getTime();
+  const say = g => L.filter(p => at(p) >= t0.getTime() - g * 86400000).length;
+  let puan = 0; try { puan = (window.Prim && window.Prim.ayar && window.Prim.ayar().firsatPuan) || 0; } catch (_e) { /* yoksay */ }
+  return { bugun: say(0), hafta: say(6), ay: say(29), toplam: L.length, birim: puan, kazanc: say(29) * puan };
+};
+function firsatKartHtml() {
+  const f = window.firsatSayac(), kz = f.birim ? `<div style="font-size:.72rem;margin-top:4px;opacity:.9">Son 30 gün kazancın: <b>${f.kazanc} puan</b> (satış başı ${f.birim})</div>` : '';
+  return `<div style="margin:10px 0;padding:14px 16px;border-radius:16px;background:linear-gradient(135deg,#065f46,#047857);color:#fff"><div style="font-weight:800;font-size:.82rem;letter-spacing:.04em">🎯 FIRSAT SATIŞLARIM</div><div style="display:flex;gap:18px;margin-top:8px"><div><div style="font-size:1.5rem;font-weight:800">${f.bugun}</div><small>bugün</small></div><div><div style="font-size:1.5rem;font-weight:800">${f.hafta}</div><small>7 gün</small></div><div><div style="font-size:1.5rem;font-weight:800">${f.ay}</div><small>30 gün</small></div><div><div style="font-size:1.5rem;font-weight:800">${f.toplam}</div><small>toplam</small></div></div>${kz}<div style="font-size:.68rem;margin-top:6px;opacity:.8">Teklif verdiğin müşteri en az 1 gün sonra satın alırsa fırsat satışı sayılır. Müşteriyi aramayı unutma!</div></div>`;
+}
 function updateProposalBadge() {
   const myProps = isAdmin() ? proposals : proposals.filter(p => p.user === (currentUser?.Email || ''));
   const waiting = myProps.filter(p => p.durum === 'bekliyor').length;
@@ -1289,6 +1388,7 @@ function updateProposalBadge() {
     badge.style.display = waiting > 0 ? 'flex' : 'none';
     badge.textContent = waiting;
   }
+  clearTimeout(updateProposalBadge._z); updateProposalBadge._z = setTimeout(teklifSureUyari, 1500);
 }
 // ═══ ÖDEME ÖZETİ — TEK KAYNAK (Rev 11.3) ════════════════════════
 // abakusSelection / teklif.abakus şekilleri: null (nakit) · {type:'proje', projeLabel, nakit} · kart/taksit {kart|label, zincir, taksit, tahsilat, aylik}
@@ -1488,8 +1588,12 @@ function _propTransitionAllowed(current, next) {
 // Periyodik checkExpiredProposals() setInterval çağrısının yerini alır.
 // Render sırasında çağrılır; yalnızca kullanıcı o teklife ilk kez
 // dokunduğunda (veya render'da) Firebase'e durumu yazar.
+// V12.85: 'YYYY-AA-GG' → o günün sonu (yerel 23:59:59) ISO
+function _gunSonu(v) { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); if (!m) return new Date(Date.now() + 3 * 864e5).toISOString(); return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59).toISOString(); }
 function isExpired(p) {
-  return p.durum === 'bekliyor' && !!p.sureBitis && new Date(p.sureBitis) < new Date();
+  if (p.durum !== 'bekliyor' || !p.sureBitis) return false;
+  const b = new Date(p.sureBitis); b.setHours(23, 59, 59, 999);   // V12.85: son gün bitene kadar (gece 24:00'e kadar) geçerli
+  return b < new Date();
 }
 
 // Süresi dolmuş tek teklifi Firebase'e (lazy) işaretle
@@ -3636,6 +3740,7 @@ function _doClearBasket() {
   window._satisRevize = null; _revizeBaslik();   // V11.83: sepet boşalınca revize oturumu da biter (yanlışlıkla başka satışın üzerine yazılmasın)
   discountAmount = 0;
   abakusSelection = null;
+  window._duzenTeklif = null; try { localStorage.removeItem('aygun_duzen'); localStorage.removeItem('aygun_sepet_not'); const sn = document.getElementById('sepet-not'); if (sn) sn.value = ''; } catch (_e) { /* yoksay */ }   // V12.84/86
   _abAnlasSifirla();   // sepet boşalınca anlaşılan tutar / indirim de temizlenir
   saveBasket();
   if (currentUser && _db) {
@@ -7615,6 +7720,7 @@ function openAbakusAction(mode) {
       if (_n && !_n.value) _n.value = _st.custName;
       if (_t && !_t.value) _t.value = _st.phone;
     }
+    if (typeof musteriDoldur === "function") musteriDoldur();   // V12.84
     if (mode === 'satis' && window._satisRevize) {   // V11.84: revize — kayıtlı müşteri bilgisi ekrana düşer (salt okunur), teslimat formu yok
       const R = window._satisRevize, e2 = x => _esc(String(x || ''));
       if (title) title.textContent = '🧾 Satış Belgesi · ' + R.saleNo;
@@ -7836,6 +7942,8 @@ async function _obOnayBekle(saleNo, salesSoz) {
 window.addEventListener('online', () => { if (Object.keys(_obOku()).length) _obTumunuDene(false); });
 setTimeout(() => { _obBannerGuncelle(); if (Object.keys(_obOku()).length) _obTumunuDene(false); }, 5000);
 function _clearAksiyonForm() {
+  try { localStorage.removeItem('aygun_sepet_not'); const sn = document.getElementById('sepet-not'); if (sn) sn.value = ''; } catch (_e) { /* yoksay */ }
+  try { localStorage.removeItem('aygun_musteri_taslak'); } catch (_e) { /* yoksay */ }
   ['cust-name','cust-phone','cust-phone2','extra-info','cust-tc','cust-email','cust-address','cust-sale-method','teklif-sure-bitis']
     .forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   _satisFormSifirla();
@@ -8234,8 +8342,9 @@ async function _finalizeAksiyonIc() {
     window.open(wpLink, '_blank');
 
     const sureBitisElWa = document.getElementById('teklif-sure-bitis');
-    const sureBitisWa = sureBitisElWa?.value ? new Date(sureBitisElWa.value).toISOString() : null;
+    const sureBitisWa = sureBitisElWa?.value ? _gunSonu(sureBitisElWa.value) : null;
     const gizlilikElWa = document.querySelector('input[name="teklif-gizlilik"]:checked');
+    if (!(await teklifProjeKontrol(altIndirim, _ekIndirimF, _dh)) || !(await teklifKampKontrol(sureBitisWa)) || !(await teklifTekrarKontrol(phone))) return;   // V12.82/85/86
     _kaydetTeklif(custName, phone, odText, tahsilat, extraNote, sureBitisWa, gizlilikElWa?.value || 'acik', _ekIndirimF, _pazarlikNotuF);
     await clearBasket(true, 'teklif', 'WhatsApp');
     closeWaModal();
@@ -8250,13 +8359,11 @@ async function _finalizeAksiyonIc() {
   // ── TEKLİF MODU (SADECE KAYIT) ────────────────────────────────
   if (_aksiyonMode === 'teklif') {
     const sureBitisEl = document.getElementById('teklif-sure-bitis');
-    let expDateObj = sureBitisEl?.value
-      ? new Date(sureBitisEl.value)
-      : new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
-    const sureBitis = expDateObj.toISOString();
+    const sureBitis = sureBitisEl?.value ? _gunSonu(sureBitisEl.value) : _gunSonu(new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE'));
     const gizlilikEl = document.querySelector('input[name="teklif-gizlilik"]:checked');
     const gizlilik = gizlilikEl?.value || 'acik';
 
+    if (!(await teklifProjeKontrol(altIndirim, _ekIndirimF, _dh)) || !(await teklifKampKontrol(sureBitis)) || !(await teklifTekrarKontrol(phone))) return;   // V12.82/85/86
     _kaydetTeklif(custName, phone, odText, tahsilat, extraNote, sureBitis, gizlilik, _ekIndirimF, _pazarlikNotuF);
     await clearBasket(true, 'teklif', 'Form/PDF');
     closeWaModal();
@@ -8435,7 +8542,13 @@ async function _finalizeAksiyonIc() {
       const _tp = _st && Date.now() - _st.ts < 4 * 60 * 60 * 1000 ? proposals.find(x => x.id === _st.id) : null;
       if (_tp && _tp.durum === 'bekliyor') {
         const _sepetAd = new Set(basket.map(i => (i.urun || '').toLowerCase().trim()));
-        if ((_tp.urunler || []).some(u => _sepetAd.has((u.urun || '').toLowerCase().trim()))) await updatePropStatus(_tp.id, 'satisDondu', { satisNo: saleNo });
+        if ((_tp.urunler || []).some(u => _sepetAd.has((u.urun || '').toLowerCase().trim()))) {
+          const _gun = Math.max(0, Math.round((Date.now() - new Date(_tp.ilkTs || _tp.ts).getTime()) / 86400000)), _bos = !_tp.phone || !_telNorm(_tp.phone) || !_tp.custName || _tp.custName === '-';
+          const _ek = { satisNo: saleNo, satisTs: new Date().toISOString(), satisUser: currentUser?.Email || '', takipGun: _gun, takipSatisi: _gun >= 1 };
+          if (_bos) { _ek.custName = custName; _ek.phone = phone; _ek.telNorm = _telNorm(phone); _ek.bilgiSatistaGuncellendi = true; }   // V12.82: bilgisiz teklif, satışta alınan bilgiyle güncellenir
+          await updatePropStatus(_tp.id, 'satisDondu', _ek);
+          if (_gun >= 1 && _tp.user === (currentUser?.Email || '')) showToast('🏅 Takip satışı! Teklifi ' + _gun + ' gün sonra satışa çevirdiniz.', 'success');
+        }
       }
     } catch (_e) { console.warn('teklif bağlama:', _e.message); }
     await clearBasket(true, 'satis', 'Satış Belgesi');
@@ -8474,10 +8587,25 @@ function _kaydetTeklif(custName, phone, odText, tahsilat, extraNote, sureBitis, 
     sureBitis: sureBitis || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(), // Varsayılan: 3 gün
     gizlilik: gizlilik || 'acik'
   };
+  const _eskiler = window._teklifDegisecek || []; window._teklifDegisecek = null;   // V12.82: aynı müşterinin eski bekleyen teklifi yenisiyle değişir
+  if (_eskiler.length) {
+    prop.oncekiId = _eskiler[0];
+    prop.oncekiler = _eskiler.map(id => proposals.find(x => x.id === id)).filter(Boolean).flatMap(o => [(window.Teklifler ? window.Teklifler.ozet(o) : { ts: o.ts, user: o.user, tutar: Math.round(Number(o.nakit) || 0), adet: (o.urunler || []).length }), ...(o.oncekiler || [])]).slice(0, 12);   // V12.86: ürün + fiyat dökümüyle
+  }
+  const _D = window._duzenTeklif;   // V12.84: düzenlenen teklifin sahibi ve ilk tarihi korunur (takip satışı sahibine yazılır)
+  if (_D && _eskiler.includes(_D.id)) { if (_D.user) prop.user = _D.user; prop.ilkTs = _D.ts; if (prop.user !== (currentUser?.Email || '')) prop.duzenleyen = currentUser?.Email || ''; }
+  {   // V12.87: sepet notu NOTLAR ile aynı yerde yönetilir; eski notlar yeni teklife taşınır
+    const eski = _eskiler.length ? proposals.find(x => x.id === _eskiler[0]) : null;
+    const an = (eski && Array.isArray(eski.adminNot) ? eski.adminNot : []).filter(n => !n.sepet);
+    if (extraNote) an.unshift({ ts: new Date().toISOString(), who: currentUser?.Email || '?', text: String(extraNote).slice(0, 300), sepet: true });
+    if (an.length) prop.adminNot = an;
+  }
   proposals.unshift(prop);
   localStorage.setItem('aygun_proposals', JSON.stringify(proposals));
+  _eskiler.forEach(id => { updatePropStatus(id, 'iptal', { iptalNedeni: 'Yeni teklifle değiştirildi', iptalTs: new Date().toISOString(), yerineId: prop.id }).catch(() => {}); });
   updateProposalBadge();
   logAnalytics('proposal', custName);
+  try { showToast('⚠️ Fiyat ve kampanyalar çok dinamik: teklif fiyatı her an değişebilir. Müşteriye bunu söyleyin; mümkünse aynı gün satışa çevirin.', 'warning'); } catch (_e) { /* yoksay */ }
   // Firebase'e kaydet (realtime listener array'i güncelleyecek)
   fbSaveProp(prop);
 }
@@ -8707,6 +8835,7 @@ function renderProposals(container, forceAll, searchQ) {
   if(!forceAll && currentPropFilter !== 'all') {
     myProps = myProps.filter(p => p.durum === currentPropFilter);
   }
+  { const _yer = new Set(proposals.filter(x => x.oncekiId).map(x => x.oncekiId)); myProps = myProps.filter(x => !x.yerineId && !_yer.has(x.id)); }   // V12.85: değiştirilen eski teklif ayrı kart olmaz
   // Personel filtresi (admin için)
   if(isAdmin() && currentPropPersonel) {
     myProps = myProps.filter(p => p.user === currentPropPersonel);
@@ -8817,6 +8946,10 @@ function renderProposals(container, forceAll, searchQ) {
         style="padding:6px 12px;background:#0f172a;color:#fff;border:none;border-radius:8px;font-size:.70rem;font-weight:700;cursor:pointer;font-family:inherit">
         🖨 Toplu PDF
       </button>
+      ${isAdmin() ? `<button onclick="bulkDeleteProps()"
+        style="padding:6px 12px;background:#7f1d1d;color:#fff;border:none;border-radius:8px;font-size:.70rem;font-weight:700;cursor:pointer;font-family:inherit">
+        🗑 Sil
+      </button>` : ''}
       <button onclick="mergeProposals()"
         style="padding:6px 12px;background:#7c3aed;color:#fff;border:none;border-radius:8px;font-size:.70rem;font-weight:700;cursor:pointer;font-family:inherit">
         🔗 Birleştir
@@ -8845,145 +8978,10 @@ function togglePropGroup(grpId) {
   haptic(8);
 }
 
+// V12.86: kart çizimi teklifler.js'e taşındı; burada yalnızca bağlam (veri + yardımcılar) hazırlanır
 function _renderSingleProp(p) {
-  try {
-  const statusMap = {bekliyor:'⏳ Bekliyor', satisDondu:'✅ Satışa Döndü', iptal:'✕ İptal', sureDoldu:'⌛ Süresi Doldu'};
-  const statusCls = {bekliyor:'status-bekliyor', satisDondu:'status-satis-dondu', iptal:'status-iptal', sureDoldu:'status-sure-doldu'};
-  const me = currentUser?.Email||'';
-  const canAct = isAdmin() || p.user===me;
-    const propDate = _tarih(p.ts);
-    const todayStr = new Date().toISOString().split('T')[0];
-    const salesCanEdit = propDate === todayStr;
-    const canEdit = isAdmin() || (p.user===me && salesCanEdit);
-
-    // Süre kontrolü — UI tarafında isExpired() ile, lazy Firebase yazma
-    if (isExpired(p)) {
-      p.durum = 'sureDoldu';
-      if (!p.archivedAt) p.archivedAt = new Date().toISOString();
-      // Lazy: Firebase'e yaz (süresi dolan teklife ilk kez dokunulunca)
-      _lazyMarkExpired(p.id);
-    }
-
-    const isActive = p.durum==='bekliyor'||p.durum==='sureDoldu';
-
-    // ── Isı Skoru ─────────────────────────────────────────────────
-    const heatScore = _calcHeatScore(p);
-    const heatInfo  = _heatBadge(heatScore);
-
-    // ── Stok Uyarısı (FOMO) ───────────────────────────────────────
-    const stockWarn = _propStockWarning(p);
-
-    // ── Fiyat/Kampanya Değişimi ───────────────────────────────────
-    const priceChg = _propPriceChange(p);
-
-    // Not göstergesi
-    const noteCount = (p.adminNot||[]).length;
-    const noteDot = noteCount ? `<span class="note-dot">${noteCount}</span>` : '';
-
-    // Buton grubu — ikon tabanlı pill tasarım
-    const btns = [];
-    if(canAct && isActive) {
-      btns.push(`<button class="pact-btn pact-green haptic-btn" onclick="propSatisDon('${p.id}')" title="Satışa Döndü"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 8l4 4 8-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pact-label"> Satışa Döndü</span></button>`);
-      btns.push(`<button class="pact-btn pact-red haptic-btn" onclick="propIptalEt('${p.id}')" title="İptal Et"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="pact-label"> İptal</span></button>`);
-    }
-    if(p.phone && p.phone!=='—') {
-      btns.push(`<button class="pact-btn pact-pdf haptic-btn" onclick="printTeklif('${p.id}')" title="PDF Teklif"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2" y="1" width="9" height="12" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M5 5h5M5 8h5M5 11h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M9 1v3.5H12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span class="pact-label"> PDF</span></button>`);
-      btns.push(`<button class="pact-btn pact-wa haptic-btn" onclick="resendProposalWa('${p.id}')" title="WhatsApp"><svg width="13" height="13" viewBox="0 0 32 32" fill="currentColor"><path d="M16 2C8.27 2 2 8.27 2 16c0 2.44.65 4.72 1.78 6.7L2 30l7.53-1.74A13.94 13.94 0 0016 30c7.73 0 14-6.27 14-14S23.73 2 16 2zm0 25.5a11.44 11.44 0 01-5.86-1.6l-.42-.25-4.47 1.03 1.06-4.34-.27-.44A11.5 11.5 0 1116 27.5zm6.3-8.6c-.34-.17-2.02-.99-2.33-1.1-.31-.12-.54-.17-.76.17-.23.34-.88 1.1-1.08 1.33-.2.23-.4.25-.74.08-.34-.17-1.43-.52-2.73-1.66-1.01-.9-1.69-2-1.89-2.34-.2-.34-.02-.52.15-.69.15-.15.34-.4.51-.6.17-.2.23-.34.34-.57.12-.23.06-.43-.03-.6-.08-.17-.76-1.83-1.04-2.5-.27-.65-.55-.56-.76-.57h-.65c-.22 0-.57.08-.87.4s-1.14 1.11-1.14 2.7 1.17 3.13 1.33 3.35c.17.22 2.3 3.5 5.57 4.77.78.34 1.39.54 1.86.69.78.25 1.49.21 2.05.13.63-.09 1.93-.79 2.2-1.55.28-.76.28-1.41.2-1.55-.09-.13-.32-.2-.65-.36z"/></svg></button>`);
-    }
-    // Not: kendi teklifi VEYA admin not ekleyebilir; herkese açık tekliflerde de satış kullanıcısı not ekleyebilir
-    const canNote = isAdmin() || p.user===me || p.gizlilik==='acik' || !p.gizlilik;
-    if(canNote) btns.push(`<button class="pact-btn pact-note haptic-btn" onclick="openPropNote('${p.id}')" title="Not Ekle"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 12V14h2l7.5-7.5-2-2L2 12zm12.7-7.3a1 1 0 000-1.4l-1-1a1 1 0 00-1.4 0L11 3.6l2.4 2.4 1.3-1.3z" fill="currentColor"/></svg>${noteDot}</button>`);
-    // Sepete Ekle: tüm kullanıcılar her teklifi sepete alabilir — güncel fiyat + açıklamalar ile
-    btns.push(`<button class="pact-btn haptic-btn" onclick="teklifSepeteEkle('${p.id}')" title="Güncel fiyat ve açıklamalarla sepete ekle" style="color:#16a34a;border-color:#bbf7d0;background:#f0fdf4;font-weight:700">🛒</button>`);
-    // Fiyat/Kampanya Değişimi: "Revize Et" butonu
-    if(priceChg && (isAdmin() || p.user===me)) {
-      btns.push(`<button class="pact-btn haptic-btn" onclick="teklifRevizeSepet('${p.id}')" title="Fiyat/kampanya değişti — revize et" style="color:#0369a1;border-color:#bae6fd;background:#f0f9ff;font-weight:700;animation:prop-pulse 1.8s infinite">🟢 Revize</button>`);
-    }
-    if(canEdit) {
-      if(isAdmin() || p.user === (currentUser?.Email||'')) btns.push(`<button class="pact-btn pact-edit haptic-btn" onclick="teklifRevizeSepet('${p.id}')" title="Revize Düzenle — güncel fiyat + teklif indirimleri" style="color:#7c3aed;border-color:#e9d5ff;background:#faf5ff">✏️</button>`);
-      if(isAdmin()) btns.push(`<button class="pact-btn pact-edit haptic-btn" onclick="openEditProp('${p.id}')" title="Teklif Verilerini Düzenle"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="1" y="11" width="14" height="1.5" rx=".75" fill="currentColor"/><path d="M10.5 2.5l2 2-7 7-2.5.5.5-2.5 7-7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>`);
-      if(isAdmin()) btns.push(`<button class="pact-btn pact-del haptic-btn" onclick="deleteProp('${p.id}')" title="Sil"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2h4v2M5 4l.5 9h5L11 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`);
-    }
-
-    const userTag = `<span class="proposal-tag prop-user-tag" style="${p.user===me?'background:#dcfce7;color:#15803d':''}">👤 ${p.user.split('@')[0]}</span>`;
-    const gizliTag = p.gizlilik==='kapali' ? `<span class="proposal-tag" style="background:#f3e8ff;color:#7c3aed">🔒</span>` : '';
-    const sureTag = p.sureBitis ? `<span class="proposal-tag" style="background:#fff7ed;color:#c2410c">⏰ ${new Date(p.sureBitis).toLocaleDateString('tr-TR')}</span>` : '';
-    const adminNotes = (p.adminNot||[]).length
-      ? `<div class="prop-note-timeline">${(p.adminNot||[]).map(n=>`
-          <div class="prop-tl-item">
-            <div class="prop-tl-dot"></div>
-            <div class="prop-tl-body">
-              <span class="prop-tl-who">${n.who.split('@')[0]}</span>
-              <span class="prop-tl-time">${fmtDate(n.ts)}</span>
-              <div class="prop-tl-text">${n.text}</div>
-            </div>
-          </div>`).join('')}</div>`
-      : '';
-
-    // ── Stok uyarı bandı ──────────────────────────────────────────
-    const stockBanner = stockWarn
-      ? `<div class="prop-fomo-banner">⚠️ Stok Kritik: ${stockWarn.map(s=>s.stok===0?`${s.urun} <b>TÜKENDİ</b>`:`${s.urun} — son <b>${s.stok} adet</b>`).join(' · ')}</div>`
-      : '';
-
-    // ── Fiyat değişim bandı ───────────────────────────────────────
-    const priceBanner = priceChg
-      ? `<div class="prop-price-banner">🟢 Güncelleme: ${priceChg.map(c=>c.diff<0?`${c.urun} <b>−${Math.abs(c.diff).toLocaleString('tr-TR')}₺ (%${c.pct})</b>`:`${c.urun} <b>+${c.diff.toLocaleString('tr-TR')}₺</b>`).join(' · ')} — revize et</div>`
-      : '';
-
-    // ── Isı skoru rozeti (sadece bekliyor) ────────────────────────
-    const heatTag = p.durum==='bekliyor'
-      ? `<span class="proposal-tag prop-heat-tag" style="background:${heatInfo.bg};color:${heatInfo.color};font-weight:700" title="Isı Skoru: ${heatScore}/100">${heatInfo.icon} ${heatInfo.label} <span style="opacity:.6;font-size:.60rem">${heatScore}</span></span>`
-      : '';
-
-    return `<div class="proposal-card status-card-${p.durum||'bekliyor'}${p.durum==='satisDondu'?' prop-card-converted':''}" id="pcard-${p.id}">
-      ${stockBanner}${priceBanner}
-      <div class="proposal-card-header">
-        <label style="display:flex;align-items:center;gap:0;margin-right:4px;cursor:pointer" onclick="event.stopPropagation()">
-          <input type="checkbox" class="prop-checkbox" data-id="${p.id}"
-            style="width:15px;height:15px;accent-color:var(--red);cursor:pointer;border-radius:3px">
-        </label>
-        <span class="proposal-status ${statusCls[p.durum]||'status-bekliyor'}">${statusMap[p.durum]||p.durum}</span>
-        <span class="proposal-name">${p.custName}</span>
-        <span class="proposal-meta">${fmtDate(p.ts)}</span>
-      </div>
-      <div class="proposal-body">
-        <div class="proposal-row">
-          <span class="proposal-tag"><a href="tel:${p.phone}" style="color:inherit;text-decoration:none">📞 ${p.phone}</a></span>
-          <span class="proposal-tag">💳 ${p.odeme||'—'}</span>
-          ${userTag}${gizliTag}${sureTag}${heatTag}
-          ${p.not?`<span class="proposal-tag prop-note-inline">💬 ${p.not}</span>`:''}
-        </div>
-        <div class="proposal-products">${(p.urunler||[]).map(u=>{
-          const camps    = u._campaigns || [];
-          const selCamps = u._selectedCamps || {};
-          const campLabels = Object.entries(selCamps)
-            .filter(([ci, sel]) => sel && camps[parseInt(ci)])
-            .map(([ci]) => {
-              const c = camps[parseInt(ci)];
-              const iconMap = { birlesen:'⎇', kilitli:'🔒', proje:'❖', bagimsiz:'⌗', bilgi:'✦' };
-              const icon = iconMap[c.tip] || '⌗';
-              const tutar = c.tip === 'proje'
-                ? (c.tutar >= 1000 ? (c.tutar/1000).toFixed(c.tutar%1000===0?0:1)+'k' : c.tutar)
-                : '-' + (c.tutar >= 1000 ? (c.tutar/1000).toFixed(c.tutar%1000===0?0:1)+'k' : c.tutar);
-              const bgMap = { birlesen:'#f0fdf4', kilitli:'#fef3c7', proje:'#f5f3ff', bagimsiz:'#eff6ff', bilgi:'#f8fafc' };
-              const txMap = { birlesen:'#166534', kilitli:'#92400e', proje:'#7c3aed', bagimsiz:'#1d4ed8', bilgi:'#64748b' };
-              const bg = bgMap[c.tip] || '#eff6ff';
-              const tx = txMap[c.tip] || '#1d4ed8';
-              // V12.81: ⌗ bağımsız kampanyada grup 'BAGIMSIZ' yazar; asıl ad metnin ilk sözcüğüdür. Aygun/marka desteğinde gerekçe adı + tür; tutar yalnız yönetici görür
-              const ilk = String(c.metin || '').trim().split(/\s+/)[0] || c.grup, dl = (window.Prim && window.Prim.destekListe ? window.Prim.destekListe() : []).find(x => x.grup === ilk.toUpperCase() && String(x.kod) === String(u.kod)), adm = isAdmin();
-              if (dl && c.tip !== 'proje') return `<span style="font-size:.63rem;background:${dl.tur === 'marka' ? '#f5f3ff' : '#fef9e7'};color:${dl.tur === 'marka' ? '#6d28d9' : '#92400e'};padding:1px 5px;border-radius:4px;margin-left:4px;white-space:nowrap;font-weight:700">${dl.tur === 'marka' ? '🏭 Marka desteği' : '🏷 Aygun desteği'} · ${_esc(dl.ad || ilk)}${adm ? ' ' + tutar : ''}</span>`;
-              return `<span style="font-size:.63rem;background:${bg};color:${tx};padding:1px 5px;border-radius:4px;margin-left:4px;white-space:nowrap">${c.tip === 'proje' ? _esc(c.grup) + ' ' + tutar + '❖' : icon + ' ' + _esc(c.tip === 'bagimsiz' ? ilk : c.grup) + ' ' + tutar}</span>`;
-            }).join('');
-          return `• ${u.urun}${campLabels}`;
-        }).join('<br>')}${p.abakus && p.abakus.odemeInd > 0 ? `<br><span style="font-size:.63rem;background:#ecfdf5;color:#0f766e;padding:1px 5px;border-radius:4px;font-weight:700">💳 Ödeme kampanyası${isAdmin() ? ' −' + fmt(p.abakus.odemeInd) + ' · ' + _esc(p.abakus.kart || '') + ' ' + (p.abakus.taksit || '') + ' taksit' : ''}</span>` : ''}</div>
-        ${adminNotes}
-      </div>
-      ${btns.length ? `<div class="proposal-action-bar">${btns.join('')}</div>` : ''}
-    </div>`;
-  } catch(e) {
-    console.error('_renderSingleProp error:', e, p);
-    return `<div class="proposal-card" style="padding:10px;color:#dc2626">⚠️ ${p.custName||'?'} — render hatası: ${e.message}</div>`;
-  }
+  if (!window.Teklifler) return `<div class="proposal-card" style="padding:10px;color:#dc2626">⚠️ ${p.custName || '?'} — teklifler.js yüklenemedi (dosyayı da yükleyin)</div>`;
+  return window.Teklifler.kart(p, { me: currentUser?.Email || '', isAdmin: isAdmin(), fmt, fmtDate, esc: _esc, _tarih, isExpired, _lazyMarkExpired, _calcHeatScore, _heatBadge, _propStockWarning, _propPriceChange, teklifSureGun });
 }
 
 async function updatePropStatus(id, durum, extraFields = {}) {
@@ -9093,7 +9091,8 @@ async function propSatisDon(id) {
 const _satisToplamTL = f => { const o = (f && f.odeme) || {}; return Math.round(((o.tip || 'nakit') === 'nakit' ? Number(f && f.netNakit || o.toplam || 0) : Number(o.toplam || 0)) * 100) / 100; };
 function _revizeBaslik() {   // V11.84: Teklif Taslağı başlığında hangi satışın revize edildiği görünür
   const h = document.querySelector('#cart-modal .modal-header h3'); if (!h) return;
-  h.textContent = window._satisRevize ? '🛒 Teklif Taslağı · ' + window._satisRevize.saleNo + ' güncelleniyor' : '🛒 Teklif Taslağı';
+  const D = window._duzenTeklif, ad = D ? _htmlCoz(D.custName).replace(/^-$/, '') || D.phone || 'müşteri' : '';
+  h.textContent = window._satisRevize ? '🛒 Teklif Taslağı · ' + window._satisRevize.saleNo + ' güncelleniyor' : D ? '✏️ ' + ad + ' teklifi düzenleniyor' : '🛒 Teklif Taslağı';
 }
 async function satisRevizeSepet(saleNo) {
   let sale = sales.find(x => x.id === saleNo);
@@ -9246,6 +9245,21 @@ function clearBulkSelection() {
   _updateBulkBar();
 }
 
+// V12.87: yönetici toplu silme (işaretlenen teklifler kalıcı silinir)
+async function bulkDeleteProps() {
+  if (!isAdmin()) return;
+  const ids = _getSelectedPropIds(); if (!ids.length) { ayAlert('Önce silinecek teklifleri işaretleyin.'); return; }
+  if (!(await ayDanger(ids.length + ' teklif KALICI olarak silinsin mi? Bu işlem geri alınamaz.'))) return;
+  haptic(30);
+  proposals = proposals.filter(p => !ids.includes(p.id));
+  try { localStorage.setItem('aygun_proposals', JSON.stringify(proposals)); } catch (_e) { /* yoksay */ }
+  clearBulkSelection(); renderProposals();
+  const al = document.getElementById('admin-proposals-list'); if (al) renderProposals(al, true);
+  let hata = 0; for (const id of ids) { try { await deleteDoc(doc(_db, 'proposals', id)); } catch (_e) { hata++; } }
+  updateProposalBadge();
+  showToast(hata ? '⚠️ ' + (ids.length - hata) + ' teklif silindi, ' + hata + ' tanesi silinemedi' : '🗑 ' + ids.length + ' teklif silindi', hata ? 'warning' : 'success');
+}
+window.bulkDeleteProps = bulkDeleteProps;
 // Modül 1: Toplu durum güncelleme
 async function bulkUpdateStatus(newStatus) {
   const ids = _getSelectedPropIds();
@@ -15581,6 +15595,16 @@ async function teklifRevizeSepet(propId) {
     }));
   }
   saveBasket();
+  try {   // V12.85: eski ödeme yöntemi / tahsilat satırları Abaküs'te geri gelir
+    const th = tahsilatTemiz((p.abakus && p.abakus.tahsilatlar) || (p.odemeEk && p.odemeEk.tahsilatlar) || []);
+    window._abTah = th.map(r => ({ ...r, id: _tahId() }));
+    if (Array.isArray(p.dis)) window._abDisElle = p.dis.map(x => ({ ...x }));
+    if (p.abakus && p.abakus.pesin) window._abPesin = { ...(window._abPesin || {}), tutar: Number(p.abakus.pesin) || 0, sekil: p.abakus.pesinSekli || 'Nakit' };
+    if (p.abakus) abakusSelection = { ...p.abakus };
+    if (p.odemeEk && p.odemeEk.sekil) window._abNakitSekil = p.odemeEk.sekil;
+  } catch (_e) { /* ödeme geri yüklenemezse sepet yine açılır */ }
+  sepetNotKur(p.not || '');   // V12.86
+  duzenBaslat(p);   // V12.84: müşteri + teklif kimliği korunur; kayıtta eski teklifin yerine geçer
   EventBus.emit(EV.PROPOSAL_SEPETE, { propId, urunSayisi: basket.length, degisimler });
 
   const pm = document.getElementById('proposals-modal');
@@ -15710,7 +15734,7 @@ async function saveEditProp(id) {
     durum:    document.getElementById('ep-durum')?.value || proposals[idx].durum,
     not:      document.getElementById('ep-not')?.value?.trim() || '',
     urunler:  yeniUrunler.length ? yeniUrunler : proposals[idx].urunler,
-    sureBitis: sureVal ? new Date(sureVal).toISOString() : proposals[idx].sureBitis,
+    sureBitis: sureVal ? _gunSonu(sureVal) : proposals[idx].sureBitis,
     editedAt: new Date().toISOString(),
     editedBy: currentUser?.Email||'admin'
   };
@@ -17943,7 +17967,7 @@ function _renderMyStatsUI() {
         : '';
 
   // ── RENDER ───────────────────────────────────────────────────────
-  container.innerHTML = `
+  container.innerHTML = firsatKartHtml() + `
     <!-- Profil -->
     <div class="ms-hero" style="position:relative">
       <div class="ms-hero-avatar">${ad.charAt(0).toUpperCase()}</div>

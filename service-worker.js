@@ -2,7 +2,7 @@
 //  AYGÜN AVM — Service Worker  (Auto-versioning edition)
 // ═══════════════════════════════════════════════════════════
 
-const CACHE_VERSION = 'V12.81-20261212-2015'; // Rev 11.2 — sevkiyat modülleri (veri/kamera/belge/stil)
+const CACHE_VERSION = 'V12.87-20261213-1341'; // Rev 11.2 — sevkiyat modülleri (veri/kamera/belge/stil)
 const STATIC_CACHE  = 'aygun-static-' + CACHE_VERSION;
 const APP_FILES = [
   './',
@@ -23,6 +23,7 @@ const APP_FILES = [
   './prim-admin.js',
   './analiz.js',
   './performans.js',
+  './teklifler.js',
   './manifest.json',
   './version.json',
   './logo.png'
