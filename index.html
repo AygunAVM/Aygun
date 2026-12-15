@@ -137,7 +137,7 @@ td > .sig-rozet{display:table;margin-bottom:3px}
 .ab-manuel-kutu{margin:10px 0 4px;border:1px dashed #cfc9bd;border-radius:14px;padding:0;background:rgba(255,255,255,.5)}.ab-manuel-kutu summary{cursor:pointer;list-style:none;padding:10px 14px;font:700 .8rem inherit;font-family:inherit;color:#5d5b54;display:flex;justify-content:space-between;gap:8px}.ab-manuel-kutu summary::-webkit-details-marker{display:none}.ab-manuel-kutu summary small{font-weight:600;color:#8a8a96}.ab-manuel-kutu .footer-field{padding:0 14px 12px}
 .ab-kart-chips{display:flex;flex-wrap:wrap;gap:7px}.ab-kc{padding:10px 16px;border:1.5px solid var(--border,#DDE1EA);border-radius:999px;background:#fff;color:var(--text-1,#1C1C1E);font:800 .84rem inherit;font-family:inherit;cursor:pointer}.ab-kc.on{background:#1C1C1E;color:#fff;border-color:#1C1C1E}
 .tanim-alt{display:flex;gap:6px;padding:8px 12px;overflow-x:auto;background:#F4F5F9;border-bottom:1px solid #E3E5EC}.tanim-alt button{flex:0 0 auto;padding:8px 14px;border:1.5px solid #DDE1EA;border-radius:99px;background:#fff;font:700 .76rem inherit;font-family:inherit;color:#3a3a44;white-space:nowrap}.tanim-alt button.on{background:#14161C;color:#E6C77A;border-color:#14161C}.admin-tabs .admin-tab{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:6px;padding-right:6px}
-.tah-hizli{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.tah-hizli button{padding:11px 4px;border:1.5px solid var(--border,#DDE1EA);border-radius:14px;background:#fff;color:var(--text-1,#1C1C1E);font:800 .8rem inherit;font-family:inherit;cursor:pointer}.tah-hizli button:active{transform:scale(.97)}.tah-hizli button.n{border-color:#047857;color:#047857}.tah-hizli small{display:block;font-weight:600;font-size:.62rem;color:#8a8a96;margin-top:2px}
+.tah-hizli{display:grid;grid-template-columns:repeat(auto-fit,minmax(68px,1fr));gap:6px}.tah-hizli button{padding:11px 4px;border:1.5px solid var(--border,#DDE1EA);border-radius:14px;background:#fff;color:var(--text-1,#1C1C1E);font:800 .8rem inherit;font-family:inherit;cursor:pointer}.tah-hizli button:active{transform:scale(.97)}.tah-hizli button.n{border-color:#047857;color:#047857}.tah-hizli small{display:block;font-weight:600;font-size:.62rem;color:#8a8a96;margin-top:2px}
 .tah-ekle{display:block;width:100%;padding:11px;border:1.5px dashed #cfc9bd;border-radius:14px;background:rgba(255,255,255,.6);color:#5d5b54;font:800 .8rem inherit;font-family:inherit;cursor:pointer}
 .tah-ekle small{font-weight:600;color:#8a8a96}.tah-ekle.dolu{margin-top:6px;border-style:solid;border-color:var(--border,#DDE1EA);background:#fff;color:var(--text-1,#1C1C1E)}
 .tah-kutu{background:#fff;border:1px solid var(--border,#DDE1EA);border-radius:16px;padding:8px 12px 4px;box-shadow:0 1px 4px rgba(20,20,30,.06)}
@@ -334,6 +334,26 @@ td > .sig-rozet{display:table;margin-bottom:3px}
 .prop-prev summary{cursor:pointer;font-weight:700;opacity:.85}
 .prop-prev .pv-sat{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid rgba(127,127,127,.18);flex-wrap:wrap}
 </style>
+<style id="pk-css">
+.pk-ac{display:flex;justify-content:space-between;align-items:center;width:100%;margin:12px 0 4px;padding:11px 14px;border-radius:16px;border:1px dashed #d9b866;background:#fbf5e8;color:#7a5a1e;font-family:inherit;font-size:.84rem;font-weight:800;cursor:pointer}.pk-ac small{font-size:.62rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#a98b4e}
+.pk-panel{margin:12px 0 4px;background:#fbf5e8;border:1px solid #d9b866;border-radius:16px;padding:12px 14px;box-shadow:0 2px 10px rgba(184,146,74,.18);color:#7a5a1e}
+.pk-ust{display:flex;align-items:baseline;gap:8px}.pk-ust b{font-size:.9rem}.pk-ust span{font-size:.6rem;font-weight:800;letter-spacing:.1em;color:#a98b4e}.pk-x{margin-left:auto;border:0;background:rgba(122,90,30,.12);color:#7a5a1e;border-radius:999px;width:24px;height:24px;font-size:.7rem;cursor:pointer;align-self:center}
+.pk-kalan{margin:6px 0 8px;font-size:.74rem;color:#a98b4e}.pk-kalan b{color:#7a5a1e}
+.pk-gir{display:flex;align-items:center;gap:8px;background:#fff;border:1.5px solid #ecd9ae;border-radius:12px;padding:0 14px}.pk-gir:focus-within{border-color:#b8924a;box-shadow:0 0 0 3px rgba(184,146,74,.2)}
+.pk-gir input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:#15151a;font:800 1.2rem inherit;font-family:inherit;padding:11px 0;font-variant-numeric:tabular-nums}.pk-gir input::placeholder{font-weight:600;font-size:.88rem;color:#b9a56f}.pk-gir span{font-weight:800;color:#a98b4e}
+.pk-chler{display:flex;gap:6px;margin-top:8px}.pk-ch{flex:1;padding:8px 4px;border:1px solid #ecd9ae;border-radius:10px;background:#fff;color:#7a5a1e;font:800 .8rem inherit;font-family:inherit;cursor:pointer}.pk-ch small{font-weight:600;font-size:.62rem;color:#a98b4e}.pk-ch:active{background:#7a5a1e;color:#fff}
+.pk-not{margin-top:8px;font-size:.7rem;color:#a98b4e}
+.pk-ozet{margin:12px 0 4px;padding:10px 14px;border-radius:16px;background:#fbf5e8;border:1px solid #d9b866;color:#7a5a1e;display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:.78rem}
+.pk-ozet button{border:0;background:#7a5a1e;color:#fff;border-radius:10px;padding:7px 12px;font:800 .7rem inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+</style>
+<style id="v1299-css">
+.tah-sonuc{display:flex;gap:8px;margin-top:10px}.tah-sonuc>div{flex:1;min-width:0;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:9px 11px}.tah-sonuc>div.n{background:#fbf5e8;border-color:#e8d49a}
+.tah-sonuc small{display:block;font-size:.58rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#15803d}.tah-sonuc>div.n small{color:#a98b4e}.tah-sonuc b{display:block;font-size:1.1rem;margin:2px 0;color:#14532d;font-variant-numeric:tabular-nums}.tah-sonuc>div.n b{color:#7a5a1e}.tah-sonuc span{font-size:.64rem;color:#64748b}
+.tah-secim-sat{background:linear-gradient(135deg,#f0fdf4,#ecfdf5);border-radius:12px;margin-top:6px;border:1.5px solid #86efac}.tah-secim-sat .tah-tip{background:#16a34a;color:#fff;white-space:nowrap}.tah-secim-sat .tah-ad span,.tah-secim-sat .tah-tut b{color:#14532d}.tah-secim-sat .tah-ad small{color:#4b6b57}
+.tah-uyarla{display:block;margin:4px 0 6px auto;padding:6px 13px;border:1px solid #d9b866;border-radius:999px;background:#fff;color:#7a5a1e;font:800 .72rem inherit;font-family:inherit;cursor:pointer}.tah-uyarla:active{background:#fbf5e8}
+.tah-tkler{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:7px}.tah-tk{display:flex;flex-direction:column;align-items:center;gap:1px;padding:9px 4px;border-radius:14px;border:1.5px solid #e2e8f0;background:#fff;color:#334155;font-family:inherit;cursor:pointer}
+.tah-tk span{font-size:.7rem;font-weight:700;color:#64748b}.tah-tk b{font-size:1.02rem;color:#0f172a;font-variant-numeric:tabular-nums}.tah-tk small{font-size:.6rem;color:#94a3b8}.tah-tk.on{border-color:#16a34a;background:#f0fdf4;box-shadow:0 0 0 2px rgba(22,163,74,.18)}.tah-tk.on span{color:#15803d}.tah-tk.on b{color:#14532d}
+</style>
 </head>
 <body>
 
@@ -528,7 +548,7 @@ td > .sig-rozet{display:table;margin-bottom:3px}
       <div id="ab-kart-row" class="ab-top-row">
         <div class="footer-field">
           <label>Kart</label>
-          <select id="ab-kart" onchange="calcAbakus()" style="display:none"></select><div id="ab-kart-chips" class="ab-kart-chips"></div>
+          <select id="ab-kart" onchange="calcAbakus()" style="display:none"></select><div id="ab-kart-chips" class="ab-kart-chips"></div><div id="ab-parcali"></div>
         </div>
       </div>
 
@@ -1316,14 +1336,14 @@ td > .sig-rozet{display:table;margin-bottom:3px}
   </div>
 </div>
 
-<script type="module" src="app.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="sevkiyat.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="gonderim.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="prim-personel.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="prim-admin.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="analiz.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="teklifler.js?v=V12.92-20261214-0812"></script>
-<script type="module" src="performans.js?v=V12.92-20261214-0812"></script>
+<script type="module" src="app.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="sevkiyat.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="gonderim.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="prim-personel.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="prim-admin.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="analiz.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="teklifler.js?v=V12.102-20261215-1300"></script>
+<script type="module" src="performans.js?v=V12.102-20261215-1300"></script>
 
 <!-- ═══════ MYSTATS MODAL ═══════ -->
 <div id="mystats-modal" class="modal-overlay" style="display:none">
