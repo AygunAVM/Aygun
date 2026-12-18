@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.106-20261217-1351';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.106-20261217-1351';
+import * as P from './prim.js?v=V12.112-20261218-0806';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.112-20261218-0806';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -889,7 +889,7 @@ function noktaKartHtml() {
 //   Samsung : Samsung'a faturalı satışta (faturaKesen = samsung / cari Samsung) fiyat farkı HATA sayılmaz; seri+ürün+tarih yine denetlenir
 //   Ters yön: PWA'da teslim edilmiş ama raporda olmayan seriler listelenir
 // ═══════════════════════════════════════════════════════════════
-let mutSatirlar = null, mutDosyaAd = '', mutSonuc = null, mutFiltre = 'hepsi', mutCalisiyor = false, mutTol = 1, mutSamsung = true;
+let mutSatirlar = null, mutDosyaAd = '', mutSonuc = null, mutFiltre = 'hepsi', mutCalisiyor = false, mutTol = 1, mutSamsung = true, mutToplu = false;
 const mAd = s => String(s == null ? '' : s).toLocaleLowerCase('tr').replace(/[^a-z0-9ğüşıöç]/g, '');
 const mSeri = s => String(s == null ? '' : s).trim().replace(/^'+/, '').replace(/\s+/g, '').toUpperCase();
 const mKodAnahtar = kod => { const x = String(kod == null ? '' : kod).trim(); if (x.includes('✦')) return x; if (x.slice(0, 2).toUpperCase() === 'SM') return x.slice(0, 7) + '✦' + x.slice(10, 11); return x.slice(0, 9); };   // sevkiyat-veri.js kodAnahtar ile aynı kural
@@ -984,7 +984,21 @@ function mKalem(sale, n) { const fk = sale && sale.fiyat && sale.fiyat.kalemler;
 const mSira = { yok: 0, iptal: 1, urun: 2, tutar: 3, zayif: 4, samsung: 5, tamam: 6 };
 function mIsim(a) { return String(a || '').toLocaleUpperCase('tr-TR').replace(/İ/g, 'I').replace(/Ş/g, 'S').replace(/Ğ/g, 'G').replace(/Ü/g, 'U').replace(/Ö/g, 'O').replace(/Ç/g, 'C').replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(x => x.length > 1).join(' '); }
 function mIsimEs(a, b) { if (!a || !b) return false; if (a === b) return true; const A = a.split(' '), B = b.split(' '), ort = A.filter(x => B.includes(x)).length; return ort >= 2 && ort >= Math.min(A.length, B.length) * 0.66 || (Math.min(A.length, B.length) === 1 && ort === 1 && Math.max(A.length, B.length) <= 2); }
-async function mutKarsilastir(satirlar, tol, samsungHata) {
+// V12.107: "son hâl" karşılaştırma — sevkiyatta değişen ürün + pazarlık sonrası net (prim.kalemler) esas alınır
+function mSvkKalem(sv, n) { const k = sv && sv.kalemler; return k ? (k[n] || k[String(n)] || null) : null; }
+function mSatirNet(s, n) {
+  const k = mKalem(s, n), pl = s && s.prim && Array.isArray(s.prim.kalemler) ? s.prim.kalemler : [];
+  const pk = pl[n] && (!k || !pl[n].kod || mKodEs(pl[n].kod, k.kod)) ? pl[n] : (k ? pl.find(x => x && x.kod && mKodEs(x.kod, k.kod)) : null);
+  const ham = k ? Number(k.net) : null, son = pk && pk.net != null && isFinite(Number(pk.net)) ? Number(pk.net) : ham;
+  return { ham, son, adet: k ? Number(k.adet) || 1 : 1 };
+}
+function mPwaToplam(s, satirlar) {   // sigortasız / sigortalı, pazarlık sonrası / pazarlıksız
+  const ks = s && s.fiyat && s.fiyat.kalemler || [], r = { sonS: 0, sonSG: 0, hamS: 0, hamSG: 0 };
+  ks.forEach((k, i) => { const nt = mSatirNet(s, i), ad = nt.adet, carp = ad > 1 && satirlar.some(o => o.bizKod && mKodEs(o.bizKod, k.kod) && Math.abs(o.toplam - (nt.son || 0) * ad) < Math.abs(o.toplam - (nt.son || 0))) ? ad : 1, sig = /^SIG-/i.test(String(k.kod || ''));
+    const a = (nt.son || 0) * carp, b = (nt.ham || 0) * carp; r.sonSG += a; r.hamSG += b; if (!sig) { r.sonS += a; r.hamS += b; } });
+  Object.keys(r).forEach(x => { r[x] = Math.round(r[x] * 100) / 100; }); return r;
+}
+async function mutKarsilastir(satirlar, tol, samsungHata, toplu) {
   const seriler = new Set(satirlar.filter(r => r.seri).map(r => r.seri)), bulunan = await mutSeriBul(seriler);
   const idler = Array.from(new Set(Array.from(bulunan.values()).map(x => x.saleNo).filter(Boolean)));
   const satislar = await izinliCalistir(() => satisGetir(idler)), saleMap = new Map(satislar.map(s => [s.id, s]));
@@ -995,14 +1009,16 @@ async function mutKarsilastir(satirlar, tol, samsungHata) {
   const sonuc = satirlar.map(r => {
     const o = { ...r, durum: 'yok', notlar: [], saleNo: '', bizAd: '', bizKod: '', bizTutar: null, fark: null, eslesme: '', samsung: /samsung\s*electronics/i.test(r.cari) };
     const bu = r.seri && bulunan.get(r.seri), s = bu && saleMap.get(bu.saleNo);
-    if (bu && s) { const n = Number(bu.n), k = mKalem(s, n); o.eslesme = 'seri'; o.saleNo = s.id; o.musteri = s.custName || ''; o.bizAd = (k && k.urun) || ''; o.bizKod = (k && k.kod) || bu.kod || ''; o.samsung = o.samsung || s.faturaKesen === 'samsung'; o.ts = s.ts; o.bizPersonel = s.userAd || s.user || '';
+    if (bu && s) { const n = Number(bu.n), k = mKalem(s, n), sv0 = svkOnbellek.get(s.id), svK = mSvkKalem(sv0, n), nt = mSatirNet(s, n); const sonKod = (svK && svK.kod) || bu.kod || (k && k.kod) || '';
+      o.eslesme = 'seri'; o.saleNo = s.id; o.musteri = s.custName || ''; o.bizAd = (svK && svK.urun) || (k && k.urun) || ''; o.bizKod = sonKod; o.samsung = o.samsung || s.faturaKesen === 'samsung'; o.ts = s.ts; o.bizPersonel = s.userAd || s.user || '';
       kullanilan.add(s.id + '#' + n);
-      if (k) { const net = Number(k.net), adet = Number(k.adet) || 1; o.bizTutar = net; const fa = Math.abs(r.toplam - net), fb = Math.abs(r.toplam - net * adet); o.fark = Math.round((r.toplam - (fb < fa ? net * adet : net)) * 100) / 100; }
+      if (k) { const f1 = v => { const a = Math.abs(r.toplam - v), c = Math.abs(r.toplam - v * nt.adet); return Math.round((r.toplam - (c < a ? v * nt.adet : v)) * 100) / 100; }; o.bizTutar = nt.son; o.fark = f1(nt.son); o._farkHam = nt.ham != null ? f1(nt.ham) : null; o._ind = Math.round(((nt.ham || 0) - (nt.son || 0)) * 100) / 100; }
       o.durum = 'tamam';
-      const sv = svkOnbellek.get(s.id); if (sv && (sv.iptal || sv.iade || sv.silindi)) { o.durum = 'iptal'; o.notlar.push('PWA\'da sevkiyat ' + (sv.iade ? 'İADE' : sv.silindi ? 'SİLİNMİŞ' : 'İPTAL') + ' görünüyor'); }
+      if (svK && k && svK.kod && k.kod && !mKodEs(svK.kod, k.kod)) o.notlar.push('Ürün sevkiyatta değiştirilmiş: satış ' + k.kod + ' → teslim ' + svK.kod);
+      const sv = sv0; if (sv && (sv.iptal || sv.iade || sv.silindi)) { o.durum = 'iptal'; o.notlar.push('PWA\'da sevkiyat ' + (sv.iade ? 'İADE' : sv.silindi ? 'SİLİNMİŞ' : 'İPTAL') + ' görünüyor'); }
       else if (o.durum === 'tamam') {
-        if (r.kod && o.bizKod && !mKodEs(r.kod, o.bizKod)) { o.durum = 'urun'; o.notlar.push('Ürün kodu farklı: raporda ' + r.kod + ' · PWA ' + o.bizKod); }
-        if (o.fark != null && Math.abs(o.fark) > tol) { if (o.samsung && !samsungHata) { if (o.durum === 'tamam') o.durum = 'samsung'; o.notlar.push('Samsung faturalı: fiyat farkı beklenen durum (' + (o.fark > 0 ? '+' : '') + o.fark.toLocaleString('tr-TR') + ' ₺)'); } else { if (mSira.tutar < mSira[o.durum]) o.durum = 'tutar'; o.notlar.push('Tutar farkı ' + (o.fark > 0 ? '+' : '') + o.fark.toLocaleString('tr-TR') + ' ₺'); } }
+        if (r.kod && sonKod && !mKodEs(r.kod, sonKod) && !(bu.kod && mKodEs(r.kod, bu.kod))) { o.durum = 'urun'; o.notlar.push('Ürün kodu farklı: raporda ' + r.kod + ' · PWA (son hâl) ' + sonKod + (k && k.kod && mKodEs(r.kod, k.kod) ? ' — rapor ilk satıştaki ürünü gösteriyor' : '')); }
+        if (o.fark != null && Math.abs(o.fark) > tol) { if (o.samsung && !samsungHata) { if (o.durum === 'tamam') o.durum = 'samsung'; o.notlar.push('Samsung faturalı: fiyat farkı beklenen durum (' + (o.fark > 0 ? '+' : '') + o.fark.toLocaleString('tr-TR') + ' ₺)'); } else { if (mSira.tutar < mSira[o.durum]) o.durum = 'tutar'; o.notlar.push('Tutar farkı ' + (o.fark > 0 ? '+' : '') + o.fark.toLocaleString('tr-TR') + ' ₺' + (o._ind > 0.5 ? ' · satışta pazarlık/indirim ' + o._ind.toLocaleString('tr-TR') + ' ₺ uygulanmış' + (o._farkHam != null && Math.abs(o._farkHam) <= tol ? ' (rapor indirimsiz tutarla aynı)' : '') : '')); } }
         else if (o.samsung && o.durum === 'tamam') { o.durum = 'samsung'; o.notlar.push('Samsung faturalı: seri, ürün ve tutar tutuyor'); }
       }
     } else if (r.seri) o.notlar.push(bu ? 'Seri kayıtlı ama satış kaydı okunamadı' : 'Bu seri PWA\'da hiçbir satışa bağlı değil');
@@ -1021,7 +1037,7 @@ async function mutKarsilastir(satirlar, tol, samsungHata) {
       satisListesi.forEach(s => { const st = Date.parse(s.ts);
         (s.fiyat && s.fiyat.kalemler || []).forEach((k, n) => { if (kullanilan.has(s.id + '#' + n) || !mKodEs(o.kod, k.kod)) return; const net = Number(k.net), ad = Number(k.adet) || 1; const fk = Math.min(Math.abs(o.toplam - net), Math.abs(o.toplam - net * ad)); if (tutarSart && fk > tol) return; const sk = fk + (t != null && st ? Math.abs(st - t) / 86400000 : 0); if (!en || sk < en.sk) en = { s, n, k, sk }; }); });
       return en; };
-    const bagla = (o, en, tur, not) => { kullanilan.add(en.s.id + '#' + en.n); o.eslesme = tur; o.saleNo = en.s.id; o.musteri = en.s.custName || ''; o.bizAd = en.k.urun || ''; o.bizKod = en.k.kod || ''; o.bizTutar = Number(en.k.net); o.ts = en.s.ts; o.bizPersonel = en.s.userAd || en.s.user || '';
+    const bagla = (o, en, tur, not) => { kullanilan.add(en.s.id + '#' + en.n); o.eslesme = tur; o.saleNo = en.s.id; o.musteri = en.s.custName || ''; o.bizAd = en.k.urun || ''; o.bizKod = en.k.kod || ''; const ntb = mSatirNet(en.s, en.n); o.bizTutar = ntb.son; o.ts = en.s.ts; o.bizPersonel = en.s.userAd || en.s.user || '';
       const net = o.bizTutar, ad = Number(en.k.adet) || 1; o.fark = Math.round((o.toplam - (Math.abs(o.toplam - net * ad) < Math.abs(o.toplam - net) ? net * ad : net)) * 100) / 100; o.notlar = [not];
       if (o.samsung && !samsungHata) o.durum = 'samsung';
       else if (Math.abs(o.fark) > tol) { o.durum = tur === 'aynı satış' ? 'tutar' : 'zayif'; o.notlar.push('Tutar farkı ' + (o.fark > 0 ? '+' : '') + o.fark.toLocaleString('tr-TR') + ' ₺'); }
@@ -1040,28 +1056,65 @@ async function mutKarsilastir(satirlar, tol, samsungHata) {
   }
   // satış bazında toplam: raporda bu satışa bağlanan satırların toplamı ↔ PWA satışının tüm kalemleri
   const satisToplam = []; { const g = new Map(); sonuc.forEach(o => { if (o.saleNo) { if (!g.has(o.saleNo)) g.set(o.saleNo, { saleNo: o.saleNo, musteri: o.musteri || '', cari: o.cari, rapor: 0, satir: 0, samsung: !!o.samsung }); const x = g.get(o.saleNo); x.rapor += Number(o.toplam) || 0; x.satir++; } });
-    g.forEach((x, id) => { const s = aday.get(id), ks = s && s.fiyat && s.fiyat.kalemler || [], sat = sonuc.filter(o => o.saleNo === id); x.pwaKalem = ks.length;
-      x.pwa = Math.round(ks.reduce((a, k) => { const net = Number(k.net) || 0, ad = Number(k.adet) || 1; return a + (ad > 1 && sat.some(o => o.bizKod === k.kod && Math.abs(o.toplam - net * ad) < Math.abs(o.toplam - net)) ? net * ad : net); }, 0) * 100) / 100;
+    g.forEach((x, id) => { const s = aday.get(id), sat = sonuc.filter(o => o.saleNo === id), t = mPwaToplam(s, sat); x.pwaKalem = s && s.fiyat && s.fiyat.kalemler ? s.fiyat.kalemler.length : 0; x.pwa = t.sonS; x.pwaHam = t.hamS; x.pwaSig = t.sonSG; x.rapor = Math.round(x.rapor * 100) / 100;
       x.fark = Math.round((x.rapor - x.pwa) * 100) / 100; satisToplam.push(x); }); }
+  // belge bazında (toplu) karşılaştırma: aynı belge no'lu tüm rapor satırlarının toplamı ↔ bağlı PWA satış(lar)ının son hâl toplamı
+  if (toplu) {
+    const gb = new Map(); sonuc.forEach(o => { const key = String(o.belge || '').trim(); if (!key) return; if (!gb.has(key)) gb.set(key, []); gb.get(key).push(o); });
+    gb.forEach((rows, belge) => {
+      const idler2 = Array.from(new Set(rows.map(o => o.saleNo).filter(Boolean))); if (!idler2.length || rows.every(o => o.samsung)) return;
+      const R = Math.round(rows.reduce((a, o) => a + (Number(o.toplam) || 0), 0) * 100) / 100, T = { sonS: 0, sonSG: 0, hamS: 0, hamSG: 0 };
+      idler2.forEach(id => { const t = mPwaToplam(aday.get(id), rows.filter(o => o.saleNo === id)); Object.keys(T).forEach(k => { T[k] += t[k]; }); });
+      const tl = tol * Math.max(1, rows.length), tut = x => Math.abs(R - x) <= tl, ana = tut(T.sonS) || tut(T.sonSG), ham = !ana && (tut(T.hamS) || tut(T.hamSG)), fk = Math.round((R - T.sonS) * 100) / 100;
+      rows.forEach(o => { if (o.samsung && !samsungHata) return;
+        if (['tamam', 'tutar'].includes(o.durum) || (o.durum === 'yok' && ana && idler2.length)) {
+          o.notlar = o.notlar.filter(x => !/^Tutar farkı/.test(x)); o.fark = null;
+          if (o.durum === 'yok') { o.durum = 'zayif'; o.eslesme = 'belge'; o.saleNo = idler2[0]; o.notlar = ['Seri yok; belge toplamı tuttuğu için belge içinde değerlendirildi']; }
+          else if (ana) { o.durum = 'tamam'; o.notlar.push('Belge toplamı tutuyor (' + R.toLocaleString('tr-TR') + ' ₺)'); }
+          else { o.durum = 'tutar'; o.notlar.push('Belge toplamı farklı: rapor ' + R.toLocaleString('tr-TR') + ' ₺ · PWA ' + T.sonS.toLocaleString('tr-TR') + ' ₺ (fark ' + (fk > 0 ? '+' : '') + fk.toLocaleString('tr-TR') + ')' + (ham ? ' — rapor pazarlıksız tutarla aynı' : '')); } } });
+    });
+  }
   // ters yön: PWA'da teslim edilmiş, raporda olmayan seriler
   let fazla = [];
   if (t0) {
-    const sv = await izinliCalistir(() => teslimAraligi(mGunBas(t0), mGunBas(t1) + 86400000)), raporSeri = new Set(sonuc.map(o => o.seri).filter(Boolean)), eslenen = new Set(sonuc.filter(o => o.saleNo).map(o => o.saleNo));
+    const sv = await izinliCalistir(() => teslimAraligi(mGunBas(t0), mGunBas(t1) + 86400000)), raporSeri = new Set(sonuc.map(o => o.seri).filter(Boolean));
     sv.forEach(x => Object.keys(x.kalemler || {}).forEach(n => { const k = x.kalemler[n]; const se = mSeri(k.seriNo); if (!se || raporSeri.has(se) || /^SIG-/i.test(String(k.kod || ''))) return; fazla.push({ saleNo: x.saleNo || x.id, musteri: x.musteri || '', urun: k.urun || '', kod: k.kod || '', seri: se, teslim: x.teslimEdildi && x.teslimEdildi.t ? gunTr(x.teslimEdildi.t) : '' }); }));
   }
   const ozet = { toplam: sonuc.length, fazla: fazla.length }; Object.keys(mSira).forEach(k => { ozet[k] = sonuc.filter(o => o.durum === k).length; });
   return { satirlar: sonuc, satisToplam, fazla, ozet, aralik: [t0, t1], tol, samsungHata };
 }
 const MUT_AD = { yok: ['❌', 'PWA\'da yok'], iptal: ['⛔', 'İptal/İade'], urun: ['🔀', 'Ürün farklı'], tutar: ['💰', 'Tutar farkı'], zayif: ['🟡', 'Zayıf eşleşme'], samsung: ['🔵', 'Samsung faturalı'], tamam: ['✅', 'Tamam'] };
+function mutRisk(S, fazla) {   // kaçak/kayıp riski: sade ve parasal özet
+  const top = f => S.filter(f).reduce((a, r) => a + (Number(r.toplam) || 0), 0), say = f => S.filter(f).length;
+  const eksik = S.filter(r => r.fark != null && r.fark < -0.5 && (r.durum === 'tutar' || r.durum === 'zayif')).reduce((a, r) => a - r.fark, 0), fazlaT = S.filter(r => r.fark != null && r.fark > 0.5 && (r.durum === 'tutar' || r.durum === 'zayif')).reduce((a, r) => a + r.fark, 0);
+  return [
+    { k: 'yok', ad: 'PWA kaydı olmayan satış', n: say(r => r.durum === 'yok' && !r.samsung), t: top(r => r.durum === 'yok' && !r.samsung), d: 'kotu', ac: 'Diğer programda satış var, PWA\'da yok. Seri/teslim takibi dışında satılmış olabilir.' },
+    { k: 'fazla', ad: 'Teslim var, raporda yok', n: fazla.length, t: null, d: fazla.length ? 'dikkat' : 'iyi', ac: 'PWA\'da teslim edilmiş ama diğer programda seri yok: stok veya kasa girişi eksik olabilir.' },
+    { k: 'iptal', ad: 'PWA\'da iptal/iade, raporda satış', n: say(r => r.durum === 'iptal'), t: top(r => r.durum === 'iptal'), d: 'kotu', ac: 'PWA\'da iade/iptal edilmiş ama diğer programda satış olarak duruyor.' },
+    { k: 'tutar', ad: 'Raporda eksik tutar', n: null, t: eksik, d: eksik > 0.5 ? 'kotu' : 'iyi', ac: 'Diğer programdaki tutar, PWA\'da müşteriden alınandan düşük: kasaya eksik girmiş olabilir.' },
+    { k: 'tutar', ad: 'Raporda fazla tutar', n: null, t: fazlaT, d: fazlaT > 0.5 ? 'dikkat' : 'iyi', ac: 'Diğer programdaki tutar, PWA\'dan yüksek: indirim/pazarlık rapora yansımamış olabilir.' },
+    { k: 'urun', ad: 'Ürün farklı', n: say(r => r.durum === 'urun'), t: null, d: say(r => r.durum === 'urun') ? 'dikkat' : 'iyi', ac: 'Aynı seri farklı ürün koduyla girilmiş: stok yanlış düşebilir.' }
+  ];
+}
+function mutHalka(oran) {   // SVG halka: doğruluk oranı
+  const r = 46, c = 2 * Math.PI * r, d = Math.max(0, Math.min(1, oran)) * c, col = oran >= 0.9 ? '#059669' : oran >= 0.7 ? '#d97706' : '#e11d48';
+  return '<svg viewBox="0 0 120 120" width="112" height="112" aria-hidden="true"><circle cx="60" cy="60" r="' + r + '" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="12"/><circle cx="60" cy="60" r="' + r + '" fill="none" stroke="' + col + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + d.toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 60 60)"/><text x="60" y="58" text-anchor="middle" fill="#fff" font-size="26" font-weight="800">%' + Math.round(oran * 100) + '</text><text x="60" y="78" text-anchor="middle" fill="#c7d2fe" font-size="11" font-weight="600">doğru</text></svg>';
+}
 function mutHtml() {
-  if (!document.getElementById('pa-mut-css')) { const s = document.createElement('style'); s.id = 'pa-mut-css'; s.textContent = '.pm-k{background:#fff;border:1px solid #e5e7ee;border-radius:16px;padding:14px;margin-bottom:12px}.pm-k h4{margin:0 0 6px}.pm-k p{margin:0 0 8px;color:#52607a;font-size:.88rem}.pm-sat{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}.pm-sat label{font-weight:700;font-size:.85rem}.pm-sat input[type=number]{width:80px;padding:7px;border:1.5px solid #dde1ea;border-radius:10px}.pm-chip{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.pm-chip button{border:1.5px solid #dde1ea;background:#fff;border-radius:999px;padding:6px 12px;font-weight:700;font-size:.8rem;cursor:pointer}.pm-chip button.on{background:#312e81;color:#fff;border-color:#312e81}.pm-tw{overflow-x:auto}.pm-t{width:100%;border-collapse:collapse;font-size:.78rem;min-width:760px}.pm-t th{text-align:left;color:#52607a;font-size:.68rem;text-transform:uppercase;padding:6px}.pm-t td{padding:7px 6px;border-top:1px solid #eef0f5;vertical-align:top}.pm-t tr.d-yok td,.pm-t tr.d-iptal td{background:#fff1f1}.pm-t tr.d-urun td,.pm-t tr.d-tutar td{background:#fff7e6}.pm-t tr.d-zayif td{background:#fffbe0}.pm-t tr.d-samsung td{background:#eef4ff}.pm-n{color:#52607a;font-size:.72rem}.pm-f{font-weight:800}'; document.head.appendChild(s); }
-  const o = mutSonuc && mutSonuc.ozet, S = mutSonuc && mutSonuc.satirlar;
-  let h = '<div class="pm-k"><h4>🔎 Diğer program ile karşılaştır</h4><p>Diğer programdan aldığınız satış raporunu (Excel) yükleyin. Sistem her satırı <b>seri numarasından</b> bulur: ürün adı farklı olsa da aynı ürün eşleşir. Seri yoksa ürün kodu + tutar + tarih ile arar.</p>'
-    + '<div class="pm-sat"><input type="file" id="pa-mut-dosya" accept=".xls,.xlsx,.csv,.xml"><span class="pm-n">' + esc(mutDosyaAd ? mutDosyaAd + ' · ' + (mutSatirlar ? mutSatirlar.length : 0) + ' satır okundu' : 'Dosya seçilmedi') + '</span></div>'
-    + '<div class="pm-sat"><label>Tutar toleransı <input type="number" id="pa-mut-tol" min="0" step="0.5" value="' + esc(mutTol) + '"> ₺</label><label><input type="checkbox" id="pa-mut-sam"' + (mutSamsung ? '' : ' checked') + '> Samsung faturalı satışlarda da fiyat farkını hata say</label></div>'
-    + '<button type="button" class="pa2-btn" data-pa-mut="calis"' + (mutSatirlar && !mutCalisiyor ? '' : ' disabled') + '>' + (mutCalisiyor ? 'Karşılaştırılıyor…' : 'Karşılaştır') + '</button></div>';
+  if (!document.getElementById('pa-mut-css')) { const s = document.createElement('style'); s.id = 'pa-mut-css'; s.textContent = '#pa-mut{--ink:#0f172a;--mut:#64748b;--line:#e5e9f2;--ind:#4f46e5}#pa-mut .pm-k{background:#fff;border:1px solid var(--line);border-radius:22px;padding:18px;margin-bottom:14px;box-shadow:0 10px 30px rgba(15,23,42,.06)}#pa-mut .pm-k h4{margin:0 0 4px;font-size:1.02rem;letter-spacing:-.01em;color:var(--ink)}#pa-mut .pm-k p{margin:0 0 10px;color:var(--mut);font-size:.84rem;line-height:1.45}#pa-mut .pm-hero{background:linear-gradient(135deg,#0b1220,#1e1b4b 60%,#312e81);color:#fff;border-radius:24px;padding:20px;margin-bottom:14px;box-shadow:0 16px 40px rgba(30,27,75,.28)}#pa-mut .pm-hero h3{margin:0;font-size:1.2rem;letter-spacing:-.01em}#pa-mut .pm-hero p{margin:4px 0 0;color:#c7d2fe;font-size:.84rem;line-height:1.45}#pa-mut .pm-st{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}#pa-mut .pm-st div{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:9px 10px;font-size:.74rem;color:#e0e7ff;line-height:1.3}#pa-mut .pm-st b{display:block;font-size:.95rem;color:#fff}#pa-mut .pm-st .ok{background:rgba(16,185,129,.18);border-color:rgba(16,185,129,.4)}#pa-mut .pm-drop{display:flex;align-items:center;gap:12px;border:2px dashed #c7d2fe;background:#f5f7ff;border-radius:18px;padding:14px;cursor:pointer}#pa-mut .pm-drop input{display:none}#pa-mut .pm-drop span.i{font-size:1.5rem}#pa-mut .pm-drop b{display:block;color:var(--ink);font-size:.9rem}#pa-mut .pm-drop small{color:var(--mut)}#pa-mut .pm-opt{display:grid;gap:8px;margin:12px 0}#pa-mut .pm-opt label{display:flex;gap:10px;align-items:flex-start;font-size:.82rem;color:#334155;line-height:1.35;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:9px 11px}#pa-mut .pm-opt label small{display:block;color:var(--mut);font-size:.72rem}#pa-mut .pm-opt input[type=number]{width:70px;padding:5px 8px;border:1.5px solid #dde1ea;border-radius:9px}#pa-mut .pm-go{width:100%;border:0;border-radius:14px;padding:14px;font-size:.95rem;font-weight:800;color:#fff;background:linear-gradient(135deg,#4f46e5,#2563eb);box-shadow:0 8px 20px rgba(79,70,229,.3);cursor:pointer}#pa-mut .pm-go:disabled{opacity:.45;box-shadow:none;cursor:not-allowed}#pa-mut .pm-ozet{display:flex;gap:16px;align-items:center;flex-wrap:wrap}#pa-mut .pm-ozet h3{margin:0 0 2px;font-size:1.05rem}#pa-mut .pm-risk{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:4px}#pa-mut .pm-rk{border-radius:16px;padding:12px 13px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer;font:inherit}#pa-mut .pm-rk.kotu{background:#fff1f2;border-color:#fecdd3}#pa-mut .pm-rk.dikkat{background:#fffbeb;border-color:#fde68a}#pa-mut .pm-rk.iyi{background:#ecfdf5;border-color:#a7f3d0}#pa-mut .pm-rk small{display:block;font-size:.7rem;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#64748b}#pa-mut .pm-rk b{display:block;font-size:1.2rem;margin:2px 0;color:var(--ink)}#pa-mut .pm-rk.kotu b{color:#be123c}#pa-mut .pm-rk.dikkat b{color:#b45309}#pa-mut .pm-rk.iyi b{color:#047857}#pa-mut .pm-rk span{font-size:.72rem;color:#475569;line-height:1.35;display:block}#pa-mut .pm-chip{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}#pa-mut .pm-chip button{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:.78rem;cursor:pointer;color:#334155}#pa-mut .pm-chip button.on{background:#312e81;color:#fff;border-color:#312e81}#pa-mut .pm-tw{overflow-x:auto;border:1px solid var(--line);border-radius:16px}#pa-mut .pm-t{width:100%;border-collapse:collapse;font-size:.78rem;min-width:820px}#pa-mut .pm-t th{text-align:left;color:#64748b;font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;padding:9px 8px;background:#f8fafc;position:sticky;top:0}#pa-mut .pm-t td{padding:9px 8px;border-top:1px solid #eef0f5;vertical-align:top}#pa-mut .pm-pill{display:inline-block;border-radius:999px;padding:3px 9px;font-size:.7rem;font-weight:800;white-space:nowrap}#pa-mut .p-yok,#pa-mut .p-iptal{background:#ffe4e6;color:#be123c}#pa-mut .p-urun,#pa-mut .p-tutar{background:#fef3c7;color:#b45309}#pa-mut .p-zayif{background:#fef9c3;color:#854d0e}#pa-mut .p-samsung{background:#dbeafe;color:#1d4ed8}#pa-mut .p-tamam{background:#d1fae5;color:#047857}#pa-mut .pm-n{color:#64748b;font-size:.72rem}#pa-mut .pm-f{font-weight:800;white-space:nowrap}#pa-mut .pm-fk{font-weight:800;font-size:.72rem}#pa-mut .pm-fk.ek{color:#be123c}#pa-mut .pm-fk.fz{color:#b45309}#pa-mut .pm-sat{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}'; document.head.appendChild(s); }
+  const o = mutSonuc && mutSonuc.ozet, S = mutSonuc && mutSonuc.satirlar, ad = mutDosyaAd ? mutDosyaAd + ' · ' + (mutSatirlar ? mutSatirlar.length : 0) + ' satır okundu' : 'Dosya seçilmedi';
+  let h = '<div id="pa-mut"><div class="pm-hero"><h3>🔎 Mutabakat</h3><p>Diğer programın satış raporunu PWA ile karşılaştırır. Kaçak, eksik tutar ve yanlış ürünü tek bakışta gösterir.</p><div class="pm-st"><div class="' + (mutSatirlar ? 'ok' : '') + '"><b>1 · Dosya</b>' + (mutSatirlar ? mutSatirlar.length + ' satır hazır' : 'Raporu seçin') + '</div><div><b>2 · Ayar</b>Tolerans ' + esc(mutTol) + ' ₺</div><div class="' + (o ? 'ok' : '') + '"><b>3 · Sonuç</b>' + (o ? o.toplam + ' satır' : 'Karşılaştırın') + '</div></div></div>'
+    + '<div class="pm-k"><label class="pm-drop"><span class="i">📄</span><span><b>' + (mutSatirlar ? 'Dosyayı değiştir' : 'Rapor dosyasını seçin') + '</b><small>' + esc(ad) + ' · .xls .xlsx .csv</small></span><input type="file" id="pa-mut-dosya" accept=".xls,.xlsx,.csv,.xml"></label>'
+    + '<div class="pm-opt"><label><span>Tutar toleransı</span><input type="number" id="pa-mut-tol" min="0" step="0.5" value="' + esc(mutTol) + '"> ₺</label>'
+    + '<label><input type="checkbox" id="pa-mut-top"' + (mutToplu ? ' checked' : '') + '><span><b>Belge bazında (toplu) karşılaştır</b><small>Aynı belge numarasındaki satırlar tek toplam olarak kıyaslanır. Eski ve dağıtımı farklı satışlarda daha sağlıklı.</small></span></label>'
+    + '<label><input type="checkbox" id="pa-mut-sam"' + (mutSamsung ? '' : ' checked') + '><span><b>Samsung faturalı satışlarda da fiyat farkı hata sayılsın</b><small>Kapalıyken Samsung faturalı satırların fiyat farkı beklenen sayılır.</small></span></label></div>'
+    + '<button type="button" class="pm-go" data-pa-mut="calis"' + (mutSatirlar && !mutCalisiyor ? '' : ' disabled') + '>' + (mutCalisiyor ? '⏳ Karşılaştırılıyor…' : 'Karşılaştır') + '</button></div>';
   if (o) {
-    h += '<div class="pm-k"><h4>Sonuç · ' + o.toplam + ' satır' + (mutSonuc.aralik[0] ? ' · ' + mutSonuc.aralik[0] + ' → ' + mutSonuc.aralik[1] : '') + '</h4><div class="pm-chip"><button type="button" data-pa-mutf="hepsi" class="' + (mutFiltre === 'hepsi' ? 'on' : '') + '">Tümü ' + o.toplam + '</button>'
+    const dogru = (o.tamam + o.samsung) / Math.max(1, o.toplam), R = mutRisk(S, mutSonuc.fazla);
+    h += '<div class="pm-hero"><div class="pm-ozet">' + mutHalka(dogru) + '<div><h3>' + o.toplam + ' satır karşılaştırıldı</h3><p>' + (mutSonuc.aralik[0] ? mutSonuc.aralik[0] + ' → ' + mutSonuc.aralik[1] + ' · ' : '') + o.tamam + ' tam eşleşme, ' + (o.yok + o.iptal + o.urun + o.tutar) + ' hatalı, ' + o.zayif + ' zayıf eşleşme</p></div></div></div>'
+      + '<div class="pm-k"><h4>⚠️ Kaçak ve kayıp riski</h4><p>Karta dokunursanız ilgili satırlar listelenir.</p><div class="pm-risk">'
+      + R.map(x => '<button type="button" class="pm-rk ' + x.d + '" data-pa-mutf="' + x.k + '"><small>' + x.ad + '</small><b>' + (x.t != null ? TL2(x.t) : '') + (x.n != null && x.t != null ? ' · ' : '') + (x.n != null ? x.n + ' adet' : '') + '</b><span>' + (x.d === 'iyi' ? '✓ Sorun görünmüyor' : x.ac) + '</span></button>').join('') + '</div></div>';
+    h += '<div class="pm-k"><h4>Satır listesi</h4><div class="pm-chip"><button type="button" data-pa-mutf="hepsi" class="' + (mutFiltre === 'hepsi' ? 'on' : '') + '">Tümü ' + o.toplam + '</button>'
       + Object.keys(MUT_AD).map(k => '<button type="button" data-pa-mutf="' + k + '" class="' + (mutFiltre === k ? 'on' : '') + '">' + MUT_AD[k][0] + ' ' + MUT_AD[k][1] + ' ' + o[k] + '</button>').join('')
       + '<button type="button" data-pa-mutf="fazla" class="' + (mutFiltre === 'fazla' ? 'on' : '') + '">📦 Raporda yok ' + o.fazla + '</button></div>';
     if (mutFiltre === 'fazla') {
@@ -1069,19 +1122,19 @@ function mutHtml() {
         + (mutSonuc.fazla.length ? mutSonuc.fazla.map(x => '<tr><td>' + esc(x.teslim) + '</td><td>' + esc(x.saleNo) + '</td><td>' + esc(x.musteri) + '</td><td>' + esc(x.urun) + '<div class="pm-n">' + esc(x.kod) + '</div></td><td>' + esc(x.seri) + '</td></tr>').join('') : '<tr><td colspan="5">Yok ✓</td></tr>') + '</tbody></table></div>';
     } else {
       const L = S.filter(r => mutFiltre === 'hepsi' || r.durum === mutFiltre).sort((a, b) => mSira[a.durum] - mSira[b.durum]);
-      h += '<div class="pm-tw"><table class="pm-t"><thead><tr><th>Durum</th><th>Tarih</th><th>Belge</th><th>Ürün</th><th>Seri</th><th>Rapor ₺</th><th>PWA ₺</th><th>Not</th></tr></thead><tbody>'
-        + (L.length ? L.map(r => '<tr class="d-' + r.durum + '"><td>' + MUT_AD[r.durum][0] + ' ' + MUT_AD[r.durum][1] + '</td><td>' + esc(r.tarih) + '</td><td>' + esc(r.belge) + '<div class="pm-n">' + esc(r.cari) + '</div></td><td>' + esc(r.kod) + (r.bizAd ? '<div class="pm-n">PWA: ' + esc(r.bizAd) + '</div>' : '') + '</td><td>' + esc(r.seri) + '</td><td class="pm-f">' + TL2(r.toplam) + '</td><td>' + (r.bizTutar == null ? '—' : TL2(r.bizTutar)) + '</td><td class="pm-n">' + r.notlar.map(esc).join('<br>') + (r.saleNo ? '<br>' + esc(r.saleNo) + (r.musteri ? ' · ' + esc(r.musteri) : '') : '') + '</td></tr>').join('') : '<tr><td colspan="8">Bu grupta kayıt yok</td></tr>') + '</tbody></table></div>';
+      h += '<div class="pm-tw"><table class="pm-t"><thead><tr><th>Durum</th><th>Tarih</th><th>Belge</th><th>Ürün</th><th>Seri</th><th>Rapor ₺</th><th>PWA ₺</th><th>Fark</th><th>Açıklama</th></tr></thead><tbody>'
+        + (L.length ? L.map(r => '<tr><td><span class="pm-pill p-' + r.durum + '">' + MUT_AD[r.durum][0] + ' ' + MUT_AD[r.durum][1] + '</span></td><td>' + esc(r.tarih) + '</td><td>' + esc(r.belge) + '<div class="pm-n">' + esc(r.cari) + '</div></td><td>' + esc(r.kod) + (r.bizAd ? '<div class="pm-n">PWA: ' + esc(r.bizAd) + '</div>' : '') + '</td><td>' + esc(r.seri) + '</td><td class="pm-f">' + TL2(r.toplam) + '</td><td>' + (r.bizTutar == null ? '—' : TL2(r.bizTutar)) + '</td><td>' + (r.fark != null && Math.abs(r.fark) > 0.5 ? '<span class="pm-fk ' + (r.fark < 0 ? 'ek' : 'fz') + '">' + (r.fark < 0 ? 'Eksik ' : 'Fazla ') + TL2(Math.abs(r.fark)) + '</span>' : '—') + '</td><td class="pm-n">' + r.notlar.map(esc).join('<br>') + (r.saleNo ? '<br>' + esc(r.saleNo) + (r.musteri ? ' · ' + esc(r.musteri) : '') : '') + '</td></tr>').join('') : '<tr><td colspan="9">Bu grupta kayıt yok</td></tr>') + '</tbody></table></div>';
     }
     h += '<div class="pm-sat"><button type="button" class="pa2-btn ikincil" data-pa-mut="excel">⬇ Excel\'e indir</button></div></div>';
   }
-  return h;
+  return h + '</div>';
 }
 function mutExcel() {
   if (!mutSonuc) return;
   const K = [['Durum', 'Tarih', 'Belge No', 'Cari Ünvanı', 'Stok Kodu (rapor)', 'PWA ürün', 'PWA kod', 'Seri', 'Rapor tutarı', 'PWA tutarı', 'Fark', 'Eşleşme', 'PWA satış no', 'Müşteri (PWA)', 'Personel (rapor)', 'Personel (PWA)', 'Not']];
   mutSonuc.satirlar.forEach(r => K.push([MUT_AD[r.durum][1], r.tarih, r.belge, r.cari, r.kod, r.bizAd, r.bizKod, r.seri, r.toplam, r.bizTutar == null ? '' : r.bizTutar, r.fark == null ? '' : r.fark, r.eslesme, r.saleNo, r.musteri || '', r.personel, r.bizPersonel || '', r.notlar.join(' | ')]));
   const F = [['Teslim', 'Satış no', 'Müşteri', 'Ürün', 'Kod', 'Seri']]; mutSonuc.fazla.forEach(x => F.push([x.teslim, x.saleNo, x.musteri, x.urun, x.kod, x.seri]));
-  const T = [['PWA satış no', 'Müşteri (PWA)', 'Cari (rapor)', 'Rapor satır', 'PWA kalem', 'Rapor toplamı', 'PWA toplamı', 'Fark', 'Samsung faturalı']]; (mutSonuc.satisToplam || []).slice().sort((a, b) => Math.abs(b.fark) - Math.abs(a.fark)).forEach(x => T.push([x.saleNo, x.musteri, x.cari, x.satir, x.pwaKalem, x.rapor, x.pwa, x.fark, x.samsung ? 'evet' : '']));
+  const T = [['PWA satış no', 'Müşteri (PWA)', 'Cari (rapor)', 'Rapor satır', 'PWA kalem', 'Rapor toplamı', 'PWA toplamı (son hâl, sigortasız)', 'Fark', 'Samsung faturalı', 'PWA pazarlıksız', 'PWA sigorta dahil']]; (mutSonuc.satisToplam || []).slice().sort((a, b) => Math.abs(b.fark) - Math.abs(a.fark)).forEach(x => T.push([x.saleNo, x.musteri, x.cari, x.satir, x.pwaKalem, x.rapor, x.pwa, x.fark, x.samsung ? 'evet' : '', x.pwaHam, x.pwaSig]));
   xlsxIndir('mutabakat-' + (mutSonuc.aralik[0] || 'rapor') + '.xlsx', [{ ad: 'Karsilastirma', satirlar: K }, { ad: 'Satis toplamlari', satirlar: T }, { ad: 'PWA da var raporda yok', satirlar: F }]);
 }
 async function mutDosyaSec(f) {
@@ -1090,9 +1143,9 @@ async function mutDosyaSec(f) {
   yeniden();
 }
 async function mutCalistir() {
-  if (!mutSatirlar || mutCalisiyor) return; const te = $('pa-mut-tol'), sa = $('pa-mut-sam'); if (te) mutTol = Math.max(0, Number(te.value) || 0); if (sa) mutSamsung = !sa.checked;
+  if (!mutSatirlar || mutCalisiyor) return; const te = $('pa-mut-tol'), sa = $('pa-mut-sam'), tp = $('pa-mut-top'); if (tp) mutToplu = !!tp.checked; if (te) mutTol = Math.max(0, Number(te.value) || 0); if (sa) mutSamsung = !sa.checked;
   mutCalisiyor = true; mutSonuc = null; yeniden();
-  try { mutSonuc = await mutKarsilastir(mutSatirlar, mutTol, !mutSamsung); mutFiltre = 'hepsi'; mesaj = 'Karşılaştırma tamamlandı: ' + mutSonuc.ozet.toplam + ' satır.'; }
+  try { mutSonuc = await mutKarsilastir(mutSatirlar, mutTol, !mutSamsung, mutToplu); mutFiltre = 'hepsi'; mesaj = 'Karşılaştırma tamamlandı: ' + mutSonuc.ozet.toplam + ' satır.'; }
   catch (e) { hata = hataYaz('Karşılaştırma yapılamadı', e); }
   mutCalisiyor = false; yeniden();
 }
