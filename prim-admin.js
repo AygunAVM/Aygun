@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.117-20261218-2337';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.117-20261218-2337';
+import * as P from './prim.js?v=V12.120-20261220-1428';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.120-20261220-1428';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -14,7 +14,7 @@ let destekListesi = [], destekVeri = null;
 let alt = 'hesap', ay = P.ayStr(Date.now()), kapGun = P.gunStr(Date.now());
 let taslak = null, hedefTaslak = {}, hedeflerYuklendi = false, kisiListesi = null, tumKisiler = [];
 const detAcik = new Set();
-let kisiAcik = '', duzeltmeler = {}, dzAcik = '', sorunFiltre = 'acik', sorunAra = '', sorunKisi = '', sorunSira = 'onerilen', dzTaslak = null, dzHata = '';
+let ksFiltre = 'hepsi', kisiAcik = '', duzeltmeler = {}, dzAcik = '', sorunFiltre = 'acik', sorunAra = '', sorunKisi = '', sorunSira = 'onerilen', dzTaslak = null, dzHata = '';
 let gorunumler = {}, bekleyenKayitlar = [];   // V12.6: görünüm çarpanları { 'YYYY-MM': { eposta: {kesintiYuzde, bonusYuzde, neden, kanit, u, t, gecmis} } } · teslim bekleyen satışlar (yalnız bekleyen puan için)
 let ozelAcik = false, ozelBas = '', ozelBit = '', hesapDonem = null;   // V12.6: özel aralık (yalnız yönetici görür/Excel)
 let acikHedef = '', sonuc = null, sonKayitlar = [], mesaj = '', hata = '', acikKisi = '', denetim = null, denetimAcik = '';
@@ -533,7 +533,7 @@ async function anlikTara(sessiz) {
   try {
     if (!yonetici() || (document.hidden && sessiz)) return; const b = kopru(); if (!b) return;
     await ayarYukle(false);
-    const sn = await b.getDocs(b.query(b.collection(b.db, 'sales'), b.where('sorun.t', '>=', Date.now() - 14 * 864e5)));
+    const sn = await b.getDocs(b.query(b.collection(b.db, 'sales'), b.where('sorun.t', '>=', Date.now() - 14 * 864e5), b.orderBy('sorun.t', 'desc'), b.limit(300)));
     const l = sn.docs.map(d => ({ id: d.id, sale: { ...d.data(), id: d.id }, s: d.data().sorun })).filter(x => x.s && Array.isArray(x.s.k) && x.s.k.length && (!x.sale.tip || x.sale.tip === 'satis') && !x.sale.iptal).sort((a, c) => c.s.t - a.s.t);
     const gor = ayar().sorunGorulen || {}, yeni = anlikBilinen ? l.filter(x => !anlikBilinen.has(x.id) && !gor[x.id]) : [];
     const degisti = !anlikBilinen || l.length !== anlikSorun.length || yeni.length > 0;
@@ -542,7 +542,9 @@ async function anlikTara(sessiz) {
     if (degisti && alt === 'hesap') yeniden();
   } catch (e) { console.warn('anlık sorun taraması:', e && e.message); }
 }
-function anlikBaslat() { if (anlikTimer) return; anlikTara(false); anlikTimer = setInterval(() => anlikTara(true), 120000); }
+function anlikBaslat() { if (anlikTimer) return; anlikTara(false); anlikTimer = setInterval(() => anlikTara(true), 300000); }
+function anlikDurdur() { if (anlikTimer) { clearInterval(anlikTimer); anlikTimer = null; } anlikBilinen = null; anlikSorun = []; }   // V12.119: çıkışta zamanlayıcı durur
+W.primAdminDurdur = anlikDurdur;
 const anlikBekleyen = () => { const var_ = new Set(satisListesi().map(i => i.x.saleNo)); return anlikAcik().filter(x => !var_.has(x.id)); };   // V12.113: prim ayında henüz görünmeyen (teslim edilmemiş) uyarılı satışlar
 const anlikSatisDa = id => anlikAcik().some(x => x.id === id);
 function anlikBtn(id) { return '<div class="pa2-uy-btn"><button type="button" class="pa2-btn kucuk" data-pa-anl-wa="' + esc(id) + '">📲 Personeli uyar</button><button type="button" class="pa2-btn ikincil kucuk" data-pa-anl-kop="' + esc(id) + '">📋 Kopyala</button><button type="button" class="pa2-btn ikincil kucuk" data-pa-anl-ok="' + esc(id) + '">✓ İşlendi</button></div>'; }
@@ -738,11 +740,16 @@ function kisiDetay(k) {
     + (k.onayKesinti ? satir('Hizmet kalitesi performansı ' + PY(Number(k.gorunumCarpani) * 100) + (k.gorunumNeden ? ' <small>· ' + esc(k.gorunumNeden) + '</small>' : ''), TL2(k.onayKesinti), k.onayKesinti < 0 ? ' eksi' : '') : '') + (k.kesin > 0 ? satir('✏️ Yönetici kesin primi', TL2(k.kesin)) : '')
     + satir('<b>Hak ediş</b>' + (E.golge ? ' <small>gölge: ' + TL2(k.golgeHakEdis) + '</small>' : ''), TL2(k.hakEdis), ' son') + '</div>'
     + gorunumKutusu(k) + '<div class="pa2-bolum k">Satışlar <small>· kişinin indirimi ' + PY(k.indirimOrani) + ' · ekip ' + PY(k.ekipIndirimOrani) + '</small></div>';
-  h += k.kalemler.map(x => { const d = x.d, sale = satisBul(x.saleNo), u = sorunlar(x, k);
-    return '<div class="pa2-mini"><div><b>' + esc(x.saleNo) + '</b><small>' + esc(musteriAd(sale) || '—') + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</small>'
+  const kl = k.kalemler.map(x => ({ x, d: x.d, sale: satisBul(x.saleNo), u: sorunlar(x, k) })), nDz = kl.filter(r => r.d.duzeltme).length, nSn = kl.filter(r => !r.d.duzeltme && r.u.some(z => z[2] >= 2)).length;
+  h += '<div class="pa2-ksf"><button type="button" class="' + (ksFiltre === 'hepsi' ? 'on' : '') + '" data-pa-ksf="hepsi">Hepsi <b>' + kl.length + '</b></button>'
+    + '<button type="button" class="dz' + (ksFiltre === 'dz' ? ' on' : '') + '" data-pa-ksf="dz">✏️ Düzeltilen <b>' + nDz + '</b></button>'
+    + '<button type="button" class="sn' + (ksFiltre === 'sn' ? ' on' : '') + '" data-pa-ksf="sn">🔴 Sorunlu <b>' + nSn + '</b></button></div>';
+  h += kl.filter(r => ksFiltre === 'dz' ? r.d.duzeltme : ksFiltre === 'sn' ? (!r.d.duzeltme && r.u.some(z => z[2] >= 2)) : true).map(({ x, d, sale, u }) => { const dz = d.duzeltme, cls = dz ? ' dz' : u.some(z => z[2] >= 2) ? ' sn' : '';
+    return '<div class="pa2-mini' + cls + '"><div><b>' + esc(x.saleNo) + '</b><small>' + esc(musteriAd(sale) || '—') + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</small>'
+      + (dz ? '<div class="pa2-dzband"><span>✎ PRİM DÜZELTİLDİ</span><b>' + esc(dz.neden || 'Neden yazılmadı') + '</b><small>' + esc(String(dz.u || '').split('@')[0]) + (dz.t ? ' · ' + new Date(dz.t).toLocaleDateString('tr-TR') : '') + '</small></div>' : '')
       + (x.devir ? '<div class="pa2-rozetler"><span class="pa2-devirr">👤 Devredildi · ilk satıcı ' + esc(x.devir.eski || '—') + '</span></div>' : '')
-      + (u.length || d.duzeltme ? '<div class="pa2-rozetler">' + u.map(rozetHtml).join('') + (d.duzeltme ? '<span class="pa2-roz r0"><i>✎</i>Prim düzeltildi</span>' : '') + '</div>' : '') + (kisiAcik === x.saleNo ? devirPaneli(x, sale, k) : '') + '</div>'
-      + '<div class="pa2-sag"><b>' + TL(d.listeToplam) + ' → ' + TL(d.odenenToplam) + '</b><small>' + '' + 'prim ' + (d.duzeltme ? '<s>' + TL2(d.duzeltme.once) + '</s> ' : '') + TL2(d.duzeltme ? d.duzeltme.prim : d.brutPrim) + '</small><button type="button" class="pa2-lnk" data-pa-dzgit="' + esc(x.saleNo) + '">✏️ Primi düzelt</button><button type="button" class="pa2-lnk" data-pa-kisiac="' + esc(x.saleNo) + '">👤 Personeli değiştir</button></div></div>'; }).join('');
+      + (u.length ? '<div class="pa2-rozetler">' + u.filter(z => !(dz && /düzelt/i.test(String(z[1] || z[2] || '')))).map(rozetHtml).join('') + '</div>' : '') + (kisiAcik === x.saleNo ? devirPaneli(x, sale, k) : '') + '</div>'
+      + '<div class="pa2-sag"><b>' + TL(d.listeToplam) + ' → ' + TL(d.odenenToplam) + '</b><small>prim ' + (dz ? '<s>' + TL2(dz.once) + '</s> <em class="pa2-yeniprim">' + TL2(dz.prim) + '</em>' : TL2(d.brutPrim)) + '</small><button type="button" class="pa2-lnk" data-pa-dzgit="' + esc(x.saleNo) + '">' + (dz ? '✏️ Düzeltmeyi değiştir' : '✏️ Primi düzelt') + '</button><button type="button" class="pa2-lnk" data-pa-kisiac="' + esc(x.saleNo) + '">👤 Personeli değiştir</button></div></div>'; }).join('');
   return h;
 }
 let sonHesapT = 0;
@@ -1831,6 +1838,7 @@ function olayBagla() {
     if (d.paHaftaizin !== undefined) { const [em, g, ad] = String(d.paHaftaizin).split('|'); hedefTaslak[em] = hedefTaslak[em] || { ad }; const hz = new Set(Array.isArray(hedefTaslak[em].haftaIzin) ? hedefTaslak[em].haftaIzin : []), gn = Number(g); if (hz.has(gn)) hz.delete(gn); else hz.add(gn); hedefTaslak[em].haftaIzin = [...hz].sort((p, q) => p - q); return yeniden(); }
     if (d.paIzingun !== undefined) { const [em, g, ad] = String(d.paIzingun).split('|'), n = P.ayGunSayisi(ay); hedefTaslak[em] = hedefTaslak[em] || { ad }; hedefTaslak[em].izin = hedefTaslak[em].izin || {}; const set = izinGunleri(hedefTaslak[em].izin[ay], n), gn = Number(g); if (set.has(gn)) set.delete(gn); else set.add(gn); hedefTaslak[em].izin[ay] = [...set].sort((p, q) => p - q).join(', '); return yeniden(); }
     if (d.paAlt) { alt = d.paAlt === 'sorun' ? 'hesap' : d.paAlt; if ((alt === 'ayar' || alt === 'ozel') && !sonuc && yonetici()) { try { await ayarYukle(false); sonKayitlar = await ayKayitlari(ay, null); sonuc = sonucHesapla(); } catch (_e) { /* tahmin boş kalır */ } } return yeniden(); }
+    if (d.paKsf !== undefined) { ksFiltre = d.paKsf; return yeniden(); }
     if (d.paDzliste !== undefined) { dzListeAcik = !dzListeAcik; return yeniden(); }
     if (d.paSkisi !== undefined) { sorunKisi = d.paSkisi; dzAcik = ''; return yeniden(); }
     if (d.paFiltre) { sorunFiltre = d.paFiltre; dzAcik = ''; return yeniden(); }
@@ -1998,6 +2006,14 @@ W.PrimAdmin = { xlsxIndir, otoYayin, arkaPlan, ac, yenile: () => { taslak = null
 #admin-modal .pa2-dzr2{display:flex;justify-content:space-between;gap:10px;padding:12px 13px;margin-bottom:8px;border-radius:16px;background:var(--pr-card);color:var(--pr-ink);border:1px solid var(--pr-line);border-left:4px solid #8b5cf6}
 #admin-modal .pa2-dzr2 .u{min-width:0;flex:1;overflow-wrap:anywhere}#admin-modal .pa2-dzr2 .u b{display:block;font-size:.84rem;color:var(--pr-ink)}#admin-modal .pa2-dzr2 .u small{display:block;font-size:.68rem;color:#64748b;margin-top:1px}#admin-modal .pa2-dzr2 .n{margin-top:6px;font-size:.74rem;color:#4c1d95;background:#f5f3ff;border-radius:10px;padding:6px 9px}
 #admin-modal .pa2-dzr2 .p{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}#admin-modal .pa2-dzr2 .p s{font-size:.68rem;color:#94a3b8}#admin-modal .pa2-dzr2 .p b{font-size:.98rem;color:var(--pr-ink)}#admin-modal .pa2-dzr2 .p button{margin-top:6px}
+#admin-modal .pa2-ksf{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}#admin-modal .pa2-ksf button{border:1px solid var(--pr-line);background:var(--pr-card);color:var(--pr-ink);border-radius:999px;padding:6px 12px;font-size:.74rem;font-weight:700;cursor:pointer}#admin-modal .pa2-ksf button b{margin-left:4px;opacity:.7}
+#admin-modal .pa2-ksf button.on{background:var(--pr-ink);color:#fff;border-color:var(--pr-ink)}#admin-modal .pa2-ksf button.dz.on{background:#6d28d9;border-color:#6d28d9}#admin-modal .pa2-ksf button.sn.on{background:#dc2626;border-color:#dc2626}
+#admin-modal .pa2-mini{position:relative;border-radius:16px;margin:0 0 10px;padding:12px 12px 12px 16px;background:var(--pr-card);border:1px solid var(--pr-line);overflow:hidden}
+#admin-modal .pa2-mini::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#cbd5e1}
+#admin-modal .pa2-mini.dz{background:linear-gradient(135deg,#f5f3ff 0%,#fff 70%);border-color:#c4b5fd;box-shadow:0 6px 18px rgba(109,40,217,.12)}#admin-modal .pa2-mini.dz::before{background:linear-gradient(#a78bfa,#6d28d9)}
+#admin-modal .pa2-mini.sn{background:linear-gradient(135deg,#fff5f5 0%,#fff 70%);border-color:#fecaca}#admin-modal .pa2-mini.sn::before{background:linear-gradient(#f87171,#dc2626)}
+#admin-modal .pa2-dzband{margin:8px 0 2px;padding:8px 10px;border-radius:12px;background:#ede9fe;color:#4c1d95;overflow-wrap:anywhere}#admin-modal .pa2-dzband span{display:block;font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#6d28d9}#admin-modal .pa2-dzband b{display:block;font-size:.8rem;margin-top:2px}#admin-modal .pa2-dzband small{display:block;font-size:.66rem;opacity:.75;margin-top:1px}
+#admin-modal .pa2-yeniprim{font-style:normal;font-weight:800;color:#6d28d9;background:#ede9fe;border-radius:8px;padding:1px 7px}
 #admin-modal .pa2-anlik{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid #f0d9a8;background:linear-gradient(135deg,#fffaf0,#fff);border-radius:18px;padding:12px 14px;margin-bottom:12px}#admin-modal .pa2-anlik-b{font-weight:800;font-size:1rem}#admin-modal .pa2-bek{margin:12px 0}#admin-modal .pa2-bek-b{font-weight:800;margin:0 2px 8px}#admin-modal .pa2-bek-b small{display:block;font-weight:500;color:#64748b;font-size:.74rem;margin-top:2px}#admin-modal .pa2-sat.bek::before{background:linear-gradient(#94a3b8,#64748b)}#admin-modal .pa2-sat.bek{margin-bottom:10px}#admin-modal .pa2-yn.b{background:#e2e8f0;color:#334155}#admin-modal .pa2-uy-btn{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 #admin-modal .pa2-sat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(var(--pr-gold2),var(--pr-gold))}
 #admin-modal .pa2-sat.dz::before{background:linear-gradient(#a78bfa,#7c3aed)}
