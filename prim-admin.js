@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V12.120-20261220-1428';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.120-20261220-1428';
+import * as P from './prim.js?v=V12.122-20261220-1510';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V12.122-20261220-1510';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -283,7 +283,7 @@ function sorunKisiSay() {
 }
 function sorunSatiri(it) {
   const { k, x, d, sale, u } = it, acik = dzAcik === x.saleNo, dz = d.duzeltme, sistem = dz ? dz.once : d.brutPrim;
-  const gor = gorulduMu(it); let h = '<div class="pa2-sat' + (acik ? ' acik' : '') + (dz ? ' dz' : '') + (gor && !dz ? ' gor' : '') + '"><div class="pa2-sat-ust"><div><div class="pa2-bno">' + esc(x.saleNo) + (!dz && u.some(z => z[2] >= 2) ? (yeniMi(it) ? ' <span class="pa2-yn y">Yeni</span>' : ' <span class="pa2-yn d">' + gunSayisi(it) + ' gündür açık</span>') : '') + '</div><div class="pa2-alt">' + esc(musteriAd(sale) || '—') + ' · ' + esc(k.ad) + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</div></div>'
+  const gor = gorulduMu(it); let h = '<div class="pa2-sat' + (acik ? ' acik' : '') + (dz ? ' dzl' : '') + (gor && !dz ? ' gor' : '') + '"><div class="pa2-sat-ust"><div><div class="pa2-bno">' + esc(x.saleNo) + (!dz && u.some(z => z[2] >= 2) ? (yeniMi(it) ? ' <span class="pa2-yn y">Yeni</span>' : ' <span class="pa2-yn d">' + gunSayisi(it) + ' gündür açık</span>') : '') + '</div><div class="pa2-alt">' + esc(musteriAd(sale) || '—') + ' · ' + esc(k.ad) + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</div></div>'
     + '<div class="pa2-sag"><div class="pa2-para">' + TL2(dz ? dz.prim : d.brutPrim) + '</div><div class="pa2-alt">' + (dz ? '<s>' + TL2(sistem) + '</s> · ' + (dz.mod === 'kesin' ? 'kesin' : 'brüt') : 'prim (KDV hariç)') + '</div></div></div>'
     + '<div class="pa2-alt" style="margin-top:6px">' + indirimMetni(d) + '</div>' + gerekceHtml(sale)
     + (u.length ? '<div class="pa2-rozetler">' + u.map(rozetHtml).join('') + '</div>' : '')
@@ -319,6 +319,16 @@ function duzeltilenSatiri(it) {
   return '<div class="pa2-dzr2"><div class="u"><b>' + esc(x.saleNo) + '</b><small>' + esc(musteriAd(sale) || '—') + ' · ' + esc(k.ad) + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</small>'
     + '<div class="n">✏️ <b>' + esc(dz.neden || 'Neden yazılmadı') + '</b> · ' + esc(String(dz.u || '').split('@')[0]) + (dz.t ? ' · ' + new Date(dz.t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '') + '</div>' + gerekceHtml(sale) + '</div>'
     + '<div class="p"><s>' + TL2(dz.once) + '</s><b>' + TL2(dz.prim) + '</b><button type="button" class="pa2-btn ikincil kucuk" data-pa-dzac="' + esc(x.saleNo) + '">Değiştir</button></div></div>';
+}
+// V12.121: en üstte tek filtre — Hepsi / Düzeltilen / Sorunlu (hem personel listesini hem açılan satış listesini süzer)
+function ksfSay() {
+  const hepsi = satisListesi(), dz = {}, sn = {}; let nd = 0, ns = 0;
+  hepsi.forEach(i => { if (i.d.duzeltme) { nd++; dz[i.k.email] = 1; } else if (!islenmis(i) && i.u.some(z => z[2] >= 2)) { ns++; sn[i.k.email] = 1; } });
+  return { n: hepsi.length, nd, ns, dz, sn };
+}
+function ksfBar() {
+  const c = ksfSay(), b = (id, ad, n, k) => '<button type="button" class="' + (k || '') + (ksFiltre === id ? ' on' : '') + '" data-pa-ksf="' + id + '"><span>' + ad + '</span><b>' + n + '</b></button>';
+  return '<div class="pa2-ksf top">' + b('hepsi', 'Hepsi', c.n, '') + b('dz', '✏️ Düzeltilen', c.nd, 'dzl') + b('sn', '🔴 Sorunlu', c.ns, 'sn') + '</div>';
 }
 function sorunBolumu() {
   const hepsi = satisListesi(), kSay = sorunKisiSay(), em = sorunKisi || '';
@@ -669,11 +679,11 @@ function hesapHtml() {
   }
   h += '</div>' + sigKart();
   if (!sonuc) return h + anlikHtml() + bekleyenHtml('') + '<div class="pa2-bos"><div class="pa2-bos-i">💰</div><b>Henüz hesap yok</b><p>Ay seçip <b>Hesapla</b>ya basın. (Okuma: ayda teslim edilen satış sayısı kadar.)</p></div>' + aracKartlari();
-  const skS = sorunKisiSay();
-  h += anlikHtml() + sorunBolumu();
+  const skS = sorunKisiSay(), ksS = ksfSay();
+  h += ksfBar() + anlikHtml() + sorunBolumu();
   h += uyarilar().map(x => '<div class="pa-uyari">⚠️ ' + x + '</div>').join('');
   h += '<div class="pa2-bolum">Personel sıralaması <small>· dokunun, nasıl hesaplandığını görün</small></div><div class="pa2-kisiler">'
-    + sonuc.kisiler.map(k => { const yz = Math.min(100, k.hedefYuzde), bek = E.beklenenOran; return '<div class="pa2-kisi' + (acikKisi === k.email ? ' acik' : '') + '"><div class="pa2-kisi-ust" data-pa-kisi="' + esc(k.email) + '" role="button">'
+    + sonuc.kisiler.filter(k => ksFiltre === 'hepsi' || (ksFiltre === 'dz' ? ksS.dz : ksS.sn)[k.email]).map(k => { const yz = Math.min(100, k.hedefYuzde), bek = E.beklenenOran; return '<div class="pa2-kisi' + (acikKisi === k.email ? ' acik' : '') + '"><div class="pa2-kisi-ust" data-pa-kisi="' + esc(k.email) + '" role="button">'
       + '<div class="pa2-sira">' + k.sira + '</div><div class="pa2-av" style="background:' + renkAl(k.ad) + '">' + esc(bas(k.ad)) + '</div>'
       + '<div class="pa2-kim"><b>' + esc(k.ad) + '</b><small>' + k.satisSayisi + ' satış · ' + TL(k.kdvsiz) + (k.duzeltmeSayisi ? ' · <span class="pa2-dzr">✏️ ' + k.duzeltmeSayisi + ' düzeltme</span>' : '') + (skS[k.email] || skS[String(k.email).toLowerCase()] ? ' · <span class="pa2-kbad" data-pa-sg="' + esc(k.email) + '">⚠ ' + (skS[k.email] || skS[String(k.email).toLowerCase()]) + ' sorunlu satış</span>' : '') + '</small></div>'
       + '<div class="pa2-hak"><b>' + TL(k.hakEdis) + '</b><small>hak ediş</small></div></div>'
@@ -740,11 +750,8 @@ function kisiDetay(k) {
     + (k.onayKesinti ? satir('Hizmet kalitesi performansı ' + PY(Number(k.gorunumCarpani) * 100) + (k.gorunumNeden ? ' <small>· ' + esc(k.gorunumNeden) + '</small>' : ''), TL2(k.onayKesinti), k.onayKesinti < 0 ? ' eksi' : '') : '') + (k.kesin > 0 ? satir('✏️ Yönetici kesin primi', TL2(k.kesin)) : '')
     + satir('<b>Hak ediş</b>' + (E.golge ? ' <small>gölge: ' + TL2(k.golgeHakEdis) + '</small>' : ''), TL2(k.hakEdis), ' son') + '</div>'
     + gorunumKutusu(k) + '<div class="pa2-bolum k">Satışlar <small>· kişinin indirimi ' + PY(k.indirimOrani) + ' · ekip ' + PY(k.ekipIndirimOrani) + '</small></div>';
-  const kl = k.kalemler.map(x => ({ x, d: x.d, sale: satisBul(x.saleNo), u: sorunlar(x, k) })), nDz = kl.filter(r => r.d.duzeltme).length, nSn = kl.filter(r => !r.d.duzeltme && r.u.some(z => z[2] >= 2)).length;
-  h += '<div class="pa2-ksf"><button type="button" class="' + (ksFiltre === 'hepsi' ? 'on' : '') + '" data-pa-ksf="hepsi">Hepsi <b>' + kl.length + '</b></button>'
-    + '<button type="button" class="dz' + (ksFiltre === 'dz' ? ' on' : '') + '" data-pa-ksf="dz">✏️ Düzeltilen <b>' + nDz + '</b></button>'
-    + '<button type="button" class="sn' + (ksFiltre === 'sn' ? ' on' : '') + '" data-pa-ksf="sn">🔴 Sorunlu <b>' + nSn + '</b></button></div>';
-  h += kl.filter(r => ksFiltre === 'dz' ? r.d.duzeltme : ksFiltre === 'sn' ? (!r.d.duzeltme && r.u.some(z => z[2] >= 2)) : true).map(({ x, d, sale, u }) => { const dz = d.duzeltme, cls = dz ? ' dz' : u.some(z => z[2] >= 2) ? ' sn' : '';
+  const kl = k.kalemler.map(x => ({ x, d: x.d, sale: satisBul(x.saleNo), u: sorunlar(x, k) }));
+  h += kl.filter(r => ksFiltre === 'dz' ? r.d.duzeltme : ksFiltre === 'sn' ? (!r.d.duzeltme && r.u.some(z => z[2] >= 2)) : true).map(({ x, d, sale, u }) => { const dz = d.duzeltme, cls = dz ? ' dzl' : u.some(z => z[2] >= 2) ? ' sn' : '';
     return '<div class="pa2-mini' + cls + '"><div><b>' + esc(x.saleNo) + '</b><small>' + esc(musteriAd(sale) || '—') + ' · ' + new Date(x.t).toLocaleDateString('tr-TR') + '</small>'
       + (dz ? '<div class="pa2-dzband"><span>✎ PRİM DÜZELTİLDİ</span><b>' + esc(dz.neden || 'Neden yazılmadı') + '</b><small>' + esc(String(dz.u || '').split('@')[0]) + (dz.t ? ' · ' + new Date(dz.t).toLocaleDateString('tr-TR') : '') + '</small></div>' : '')
       + (x.devir ? '<div class="pa2-rozetler"><span class="pa2-devirr">👤 Devredildi · ilk satıcı ' + esc(x.devir.eski || '—') + '</span></div>' : '')
@@ -1288,7 +1295,7 @@ function kapanisPanel(metin) {   // pano izni yoksa: metin + Kopyala düğmesi
 }
 W.kapanisRaporuKopyala = kapanisRaporuKopyala;
 const kFmt = v => { const n = Math.round(Number(v || 0) / 1000); return n.toLocaleString('tr-TR') + 'k'; };
-const yuzFark = (b, o) => (o > 0 ? (b >= o ? '▲%' : '▼%') + Math.round(Math.abs(b - o) / o * 100) : '—');
+const yuzFark = (b, o) => { if (!(o > 0)) return '—'; const y = Math.round(Math.abs(b - o) / o * 100); return b >= o ? '▲%' + (y > 100 ? '100+' : y) : '▼%' + y; };   // V12.122: artış %100'ü aşarsa '100+'
 const yuzGoster = r => { const y = Math.round(r * 100); return '%' + (y > 100 ? '100+' : y); };
 const bas2 = ad => { const p = String(ad || '?').trim().split(/\s+/); const bas = s => (s || '').charAt(0).toLocaleUpperCase('tr-TR'); return p.length > 1 ? bas(p[0]) + '.' + bas(p[p.length - 1]) : bas(p[0]); };
 function haftaIzinli(x, ay, g) { const hg = new Date(Date.UTC(Number(ay.slice(0, 4)), Number(ay.slice(5)) - 1, g)).getUTCDay(); return Array.isArray(x && x.haftaIzin) && x.haftaIzin.includes(hg); }
@@ -1327,7 +1334,7 @@ async function kapMesajiUret() {
     m += (nk.length ? nk.map(x => x.nokta + ' *' + kFmt(x.kdvsiz) + '*').join(' · ') + ' = `' + kFmt(S.toplam) + '`' : 'Satış yok') + '\n';
     const teslimTop = (kapRapor.teslim && kapRapor.teslim.toplam) || 0;
     const kiy = [];
-    if (gecenHafta > 0) kiy.push('Geçen hafta aynı gün *' + kFmt(gecenHafta) + '* ' + yuzFark(S.toplam, gecenHafta));
+    if (gecenHafta > 0) kiy.push('Geçen hafta aynı gün ' + (S.toplam >= gecenHafta ? '' : '*' + kFmt(gecenHafta) + '* ') + yuzFark(S.toplam, gecenHafta));   // V12.122: bugün yüksekse yalnız % (rakam yok)
     if (ort7 > 0) kiy.push('son 7 gün ort. *' + kFmt(ort7) + '* ' + yuzFark(S.toplam, ort7));
     if (ort30 > 0) kiy.push('son 1 ay ort. *' + kFmt(ort30) + '* ' + yuzFark(S.toplam, ort30));
     kiy.push('Bugün teslim edilen *' + kFmt(teslimTop) + '* · teslim bekleyen satış *' + kFmt(Math.max(0, S.toplam - teslimTop)) + '*');
@@ -1336,7 +1343,9 @@ async function kapMesajiUret() {
     if (tk.length) m += '* _💸 ' + tk.map(k => (tad[k] || k) + ' *' + kFmt(tah[k]) + '*').join(' · ') + '_\n';
     const bugunKisi = {}; (S.kisiler || []).forEach(k => { bugunKisi[P.norm(k.ad)] = k.kdvsiz; });
     const teslimKisi = {}; ((kapRapor.teslim && kapRapor.teslim.kisiler) || []).forEach(k => { teslimKisi[P.norm(k.ad)] = k.kdvsiz; }); 
-    const kl = sonuc.kisiler.filter(k => k.hedef > 0).map(k => {
+    kisiListesi = null; try { await kisileriYukle(); } catch (_e) { /* */ }   // V12.122: rol değişikliği anında yansısın
+    const satisSet = new Set((kisiListesi || []).map(x => String(x.email).toLowerCase()));   // yalnız ŞU AN rolü 'satis' olanlar
+    const kl = sonuc.kisiler.filter(k => k.hedef > 0 && (!satisSet.size || satisSet.has(String(k.email).toLowerCase()))).map(k => {
       const x = hedefTaslak[String(k.email).toLowerCase()] || hedefTaslak[k.email] || {}, izin = izinGunleri(x.izin && x.izin[ay], n);
       let top = 0, gec = 0, kalanG = 0; for (let g = 1; g <= n; g++) { if (izin.has(g) || haftaIzinli(x, ay, g)) continue; top++; if (g <= dd) gec++; else kalanG++; }
       const ilerleme = k.kdvsiz / k.hedef, beklenen = top ? gec / top : 0, oran = beklenen > 0 ? ilerleme / beklenen : 1, kalan = Math.max(0, k.hedef - k.kdvsiz);
@@ -2007,16 +2016,22 @@ W.PrimAdmin = { xlsxIndir, otoYayin, arkaPlan, ac, yenile: () => { taslak = null
 #admin-modal .pa2-dzr2 .u{min-width:0;flex:1;overflow-wrap:anywhere}#admin-modal .pa2-dzr2 .u b{display:block;font-size:.84rem;color:var(--pr-ink)}#admin-modal .pa2-dzr2 .u small{display:block;font-size:.68rem;color:#64748b;margin-top:1px}#admin-modal .pa2-dzr2 .n{margin-top:6px;font-size:.74rem;color:#4c1d95;background:#f5f3ff;border-radius:10px;padding:6px 9px}
 #admin-modal .pa2-dzr2 .p{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}#admin-modal .pa2-dzr2 .p s{font-size:.68rem;color:#94a3b8}#admin-modal .pa2-dzr2 .p b{font-size:.98rem;color:var(--pr-ink)}#admin-modal .pa2-dzr2 .p button{margin-top:6px}
 #admin-modal .pa2-ksf{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}#admin-modal .pa2-ksf button{border:1px solid var(--pr-line);background:var(--pr-card);color:var(--pr-ink);border-radius:999px;padding:6px 12px;font-size:.74rem;font-weight:700;cursor:pointer}#admin-modal .pa2-ksf button b{margin-left:4px;opacity:.7}
-#admin-modal .pa2-ksf button.on{background:var(--pr-ink);color:#fff;border-color:var(--pr-ink)}#admin-modal .pa2-ksf button.dz.on{background:#6d28d9;border-color:#6d28d9}#admin-modal .pa2-ksf button.sn.on{background:#dc2626;border-color:#dc2626}
+#admin-modal .pa2-ksf button.on{background:var(--pr-ink);color:#fff;border-color:var(--pr-ink)}#admin-modal .pa2-ksf button.dzl.on{background:#6d28d9;border-color:#6d28d9}#admin-modal .pa2-ksf button.sn.on{background:#dc2626;border-color:#dc2626}
 #admin-modal .pa2-mini{position:relative;border-radius:16px;margin:0 0 10px;padding:12px 12px 12px 16px;background:var(--pr-card);border:1px solid var(--pr-line);overflow:hidden}
 #admin-modal .pa2-mini::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#cbd5e1}
-#admin-modal .pa2-mini.dz{background:linear-gradient(135deg,#f5f3ff 0%,#fff 70%);border-color:#c4b5fd;box-shadow:0 6px 18px rgba(109,40,217,.12)}#admin-modal .pa2-mini.dz::before{background:linear-gradient(#a78bfa,#6d28d9)}
+#admin-modal .pa2-mini.dzl{background:linear-gradient(135deg,#f5f3ff 0%,#fff 70%);border-color:#c4b5fd;box-shadow:0 6px 18px rgba(109,40,217,.12)}#admin-modal .pa2-mini.dzl::before{background:linear-gradient(#a78bfa,#6d28d9)}
 #admin-modal .pa2-mini.sn{background:linear-gradient(135deg,#fff5f5 0%,#fff 70%);border-color:#fecaca}#admin-modal .pa2-mini.sn::before{background:linear-gradient(#f87171,#dc2626)}
 #admin-modal .pa2-dzband{margin:8px 0 2px;padding:8px 10px;border-radius:12px;background:#ede9fe;color:#4c1d95;overflow-wrap:anywhere}#admin-modal .pa2-dzband span{display:block;font-size:.6rem;font-weight:800;letter-spacing:.08em;color:#6d28d9}#admin-modal .pa2-dzband b{display:block;font-size:.8rem;margin-top:2px}#admin-modal .pa2-dzband small{display:block;font-size:.66rem;opacity:.75;margin-top:1px}
 #admin-modal .pa2-yeniprim{font-style:normal;font-weight:800;color:#6d28d9;background:#ede9fe;border-radius:8px;padding:1px 7px}
+#admin-modal .pa2-ksf.top{position:sticky;top:0;z-index:6;margin:0 0 10px;padding:8px 2px;background:linear-gradient(var(--pr-bg,#f6f6f8) 78%,rgba(246,246,248,0));gap:8px}
+#admin-modal .pa2-ksf.top button{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;padding:10px 6px;border-radius:14px;font-size:.78rem;white-space:nowrap;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+#admin-modal .pa2-ksf.top button b{margin:0;background:rgba(15,23,42,.08);border-radius:999px;padding:1px 8px;opacity:1}#admin-modal .pa2-ksf.top button.on b{background:rgba(255,255,255,.25)}
+#admin-modal .pa2-mini{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:8px 12px;text-transform:none;letter-spacing:normal}
+#admin-modal .pa2-mini>div:first-child{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}#admin-modal .pa2-mini .pa2-sag{flex:1 1 130px;min-width:0;text-align:right}
+#admin-modal .pa2-kisi,#admin-modal .pa2-detay,#admin-modal .pa2-akis,#admin-modal .pa2-ak{min-width:0;max-width:100%}#admin-modal .pa2 input,#admin-modal .pa2 select,#admin-modal .pa2 textarea{min-width:0;max-width:100%;box-sizing:border-box}
 #admin-modal .pa2-anlik{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid #f0d9a8;background:linear-gradient(135deg,#fffaf0,#fff);border-radius:18px;padding:12px 14px;margin-bottom:12px}#admin-modal .pa2-anlik-b{font-weight:800;font-size:1rem}#admin-modal .pa2-bek{margin:12px 0}#admin-modal .pa2-bek-b{font-weight:800;margin:0 2px 8px}#admin-modal .pa2-bek-b small{display:block;font-weight:500;color:#64748b;font-size:.74rem;margin-top:2px}#admin-modal .pa2-sat.bek::before{background:linear-gradient(#94a3b8,#64748b)}#admin-modal .pa2-sat.bek{margin-bottom:10px}#admin-modal .pa2-yn.b{background:#e2e8f0;color:#334155}#admin-modal .pa2-uy-btn{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 #admin-modal .pa2-sat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(var(--pr-gold2),var(--pr-gold))}
-#admin-modal .pa2-sat.dz::before{background:linear-gradient(#a78bfa,#7c3aed)}
+#admin-modal .pa2-sat.dzl::before{background:linear-gradient(#a78bfa,#7c3aed)}
 #admin-modal .pa2-bno{font-weight:800;letter-spacing:.02em;font-size:.95rem;color:var(--pr-ink)}
 #admin-modal .pa2-sat .pa2-alt{color:#7a8190;font-size:.74rem}
 #admin-modal .pa2-sat .pa2-para{font-size:1.25rem;font-weight:800;letter-spacing:-.02em;color:var(--pr-ink)}
