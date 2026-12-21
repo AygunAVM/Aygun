@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.122-20261220-1510';
+const APP_BUILD_VERSION = 'V12.124-20261221-1554';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -2461,12 +2461,15 @@ async function loadData() {
 let _destekListe = [], _destekSayac = {};
 async function destekYukle() {
   try {
+    // V12.123: kampanyalar önce eldeki (önbellek) sayaçlarla HEMEN uygulanır; sayaç okuması yavaşsa/başarısızsa liste boş kalmaz
+    if (window.Prim && window.Prim.destekListe && window.Prim.destekListe()) destekUygula(0);
     // V12.118: tüm koleksiyon yerine yalnız adet limiti olan kampanyaların sayaçları okunur (okuma maliyeti ~%90 düşer)
     if (_db && currentUser) {
       const D0 = window.Prim, L0 = D0 && D0.destekListe ? D0.destekListe() : null;
       if (!L0) { setTimeout(() => { try { destekYukle(); } catch (_e) { /* */ } }, 3000); return; }
       const ids = [...new Set(L0.filter(d => d && d.id && (d.limit || 0) > 0).map(d => d.id))], o = { ..._destekSayac };
-      await Promise.all(ids.map(async id => { try { const sn = await getDoc(doc(_db, 'destekSayac', id)); o[id] = sn.exists() ? sn.data() : { kullanilan: 0 }; } catch (_e) { /* önbellek kalır */ } }));
+      const oku = Promise.all(ids.map(async id => { try { const sn = await getDoc(doc(_db, 'destekSayac', id)); o[id] = sn.exists() ? sn.data() : { kullanilan: 0 }; } catch (_e) { /* önbellek kalır */ } }));
+      await Promise.race([oku, new Promise(r => setTimeout(r, 8000))]);
       _destekSayac = o;
     }
   } catch (e) { console.warn('destekSayac:', e && e.message); }
@@ -2480,7 +2483,7 @@ async function destekTazele(kullanim) {
 }   // prim ayarı (destekler) yüklenince/kaydedilince çağrılır
 function destekUygula(deneme) {
   const D = window.Prim;
-  if (!D || !D.destekListe) { if ((deneme || 0) < 40) setTimeout(() => destekUygula((deneme || 0) + 1), 250); return; }
+  if (!D || !D.destekListe) { if ((deneme || 0) < 120) setTimeout(() => destekUygula((deneme || 0) + 1), 500); return; }
   try {
     _destekListe = D.destekListe(); window._odemeListeGlobal = D.odemeListe ? D.odemeListe() : [];
     window._destekListeGlobal = _destekListe; window._destekSayacGlobal = _destekSayac;
@@ -2596,7 +2599,7 @@ window._destekIade = async (saleNo, iade) => {
     destekYukle();
   } catch (e) { console.warn('destek iade:', e && e.message); }
 };
-setInterval(() => { try { if (currentUser) destekYukle(); } catch (_e) { /* yoksay */ } }, 300000);
+setInterval(() => { try { if (currentUser) { if (window.Prim && window.Prim.ayarYukle) window.Prim.ayarYukle(false).catch(() => {}); destekYukle(); } } catch (_e) { /* yoksay */ } }, 300000);
 
 // ─── TABLO ──────────────────────────────────────────────────────
 
@@ -7121,6 +7124,10 @@ function calcAbakus() {
   if (_asimUyari) { resEl.innerHTML = '<div class="ab-no-data">' + _bEsc(_asimUyari) + '</div>'; return; }
   // V11.69: mağazaya ödenecek tutar yok (hepsi firmaya) → ödeme sekmeleri yerine bilgi kartı
   if (_anlasTam) { _abTahTamam(resEl, nakitTam, _tv, _dh, kalanNakit); return; }   // V12.100: 'Tutarlara göre uyarla' sonrası satış tamamlanır (devam et paneli açılır)
+  // V12.123: yalnız 3P/❖ + Anlaşılan toplam = firmaya ödenen toplam → mağaza kalemleri (ör. aparat) bedelsiz; ödeme seçimi gerekmez
+  if (!(_tv.anlasEk > 0) && A.mod === 'toplam' && A.tip !== 'PCT' && !(_tv.pesinRows || []).length && disVar(_dh) && _vAn > 0 && _dh.magaza > 0.5 && Math.abs(_abKurus(_dh.disToplam) - _vAn) <= 0.5) {
+    _tv.anlasEk = _abKurus(_dh.magaza); _tv.anlasStd = _abKurus(_dh.disToplam + _dh.magaza);
+  }
   if ((_dh.magaza <= 0 || (_tv.anlasEk > 0 && Math.abs(_dh.magaza - _tv.anlasEk) <= 0.5)) && disVar(_dh)) { _abSadeceDis(resEl, _dh, _tv); return; }
   // V11.88: tahsilat satırları tutarın TAMAMINI karşılıyor (kalan 0) → kart/kredi yok; tam Nakit/EFT satışı
   if (_anlasTam) { _abTahTamam(resEl, nakitTam, _tv, _dh, kalanNakit); return; }

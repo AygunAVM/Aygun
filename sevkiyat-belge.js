@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════
 //  AYGÜN AVM — sevkiyat-belge.js  (Rev 11.0 — yazdırılabilir belgeler + WhatsApp)
 // ═══════════════════════════════════════════════════════════════
-import { B, svkNo, esc, tarihTR, kalemListe, tl, teslimTuru, kalemSerisiz, saatSira, kalemTur, gruplar, grupTeslim, grupPartileri, servisAdlari, TUR_KISA } from './sevkiyat-veri.js?v=V12.122-20261220-1510';
+import { B, svkNo, esc, tarihTR, kalemListe, tl, teslimTuru, kalemSerisiz, saatSira, kalemTur, gruplar, grupTeslim, grupPartileri, servisAdlari, TUR_KISA } from './sevkiyat-veri.js?v=V12.124-20261221-1554';
 
 const IMZA_OK = u => typeof u === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(u) && u.length < 60000;
 
@@ -115,6 +115,25 @@ const pesinAdi = sekil => sekil === 'Teslimde' ? 'Teslimde nakit' : (sekil === '
 // V11.88: tahsilat satırları [{tip:'Nakit'|'EFT'|'Teslimde', tutar, gerekce, banka}] — ürün satırlarına sırayla dağıtılır
 const tahAd = r => r.tip === 'Kart' ? 'Kart' : r.tip === 'Teslimde' ? 'Teslimde nakit' : (r.tip === 'EFT' ? 'EFT' : 'Nakit');
 const tahListe = o => (Array.isArray(o && o.tahsilatlar) ? o.tahsilatlar : []).filter(r => r && Number(r.tutar) > 0).map(r => r.tip === 'Kart' && Number(r.musteri) > 0 ? { ...r, tutar: r.musteri } : r);   // V12.93: parçalı kart — müşterinin o karta ödeyeceği (vade dahil) tutar
+// V12.123: proje (❖/3P) satışında mağazaya ödenecek tutar yoksa mağaza kalemleri bedelsizdir (net 0, liste üstü çizili); sevkiyatta çıkarılan / değiştirilen eski ürün satırı fiyat kartında görünmez
+export function bedelsizF(f) {
+  try {
+    if (!f || !Array.isArray(f.kalemler) || !Array.isArray(f.dis) || !f.dis.length) return f;
+    const o = f.odeme || {};
+    if (!((Number(f.netNakit) || 0) <= 0.5 && (Number(o.toplam) || 0) <= 1)) return f;
+    const ks = f.kalemler.map(k => (!k.dis && Number(k.net) > 0) ? { ...k, net: 0, indirim: Math.max(Number(k.indirim) || 0, Number(k.liste) || 0), _bedelsiz: true } : k);
+    const S = f.kalemler.reduce((a, k) => a + (!k.dis ? Number(k.net) || 0 : 0), 0);
+    const paz = Number(f.pazarlik) || 0;
+    return { ...f, kalemler: ks, pazarlik: paz > 0 ? Math.max(0, Math.round((paz - S) * 100) / 100) : paz };
+  } catch (_e) { return f; }
+}
+export function eskiUrunKodlari(s) {   // kod VE ad ile eşleşir (fiyat satırında kod boş/farklı olabilir)
+  const out = new Set(), cur = new Set(kalemListe(s).flatMap(k => [String(k.kod || ''), String(k.urun || '')]));
+  const ekle = x => { if (!x) return; if (x.kod) out.add(String(x.kod)); if (x.urun) out.add(String(x.urun)); };
+  Object.values(s.kalemler || {}).forEach(k => { if (!k) return; if (k.cikarildi) ekle(k); if (k.degisti && k.degisti.eski) ekle(k.degisti.eski); });
+  cur.forEach(c => out.delete(c)); out.delete('');
+  return out;
+}
 export function urunOdemeSatirlari(f, aktif) {   // V11.80: aktif = [bool…] (sevkiyatta çıkarılan satırlar false); pay hesabı tüm kalemlerle yapılır, çıkarılanın payı düşer
   const o = f.odeme || {}, K = f.kalemler || [];
   const toplam = Math.round(Number(o.toplam) || 0), th = tahListe(o), thTop = th.reduce((a, r) => a + Math.round(Number(r.tutar) || 0), 0);
@@ -203,7 +222,7 @@ export function musteriMetni(s) {
     [s.firmaUnvan, s.vergiNo, s.vergiDairesi, s.faturaAdres || s.adres].forEach(x => { if (String(x || '').trim()) kur.push(BUYUK(x)); });
     bolumler.push(kur.join('\n\n'));
   }
-  const f = s.fiyat;
+  const f = bedelsizF(s.fiyat);
   if (f && (f.kalemler || []).length) {
     // V11.80: ürün adı/kodu ve satır listesi SEVKİYATTAKİ güncel kalemlerden gelir (ürün değişimi, satır çıkarma, ürün ekleme); fiyat = abaküsteki satır (aynı sıra no). Değişen ürün satırın fiyatını devralır; eklenen ürünün fiyatı bilinmez → fiyatsız yazılır.
     const cur = kalemListe(s), fk = f.kalemler;
