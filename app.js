@@ -244,7 +244,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V12.124-20261221-1554';
+const APP_BUILD_VERSION = 'V13.7-20261223-1319';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -1306,6 +1306,7 @@ async function teklifProjeKontrol(altInd, ekInd, dis) {
 }
 async function teklifTekrarKontrol(phone) {
   window._teklifDegisecek = null;
+  if (window._duzenTeklif && Array.isArray(window._duzenTeklif.birlesen)) { window._teklifDegisecek = window._duzenTeklif.birlesen.filter(i => proposals.some(x => x.id === i && x.durum === 'bekliyor')); return true; }   // V13.0: birleştirilen teklifler
   if (window._duzenTeklif && window._duzenTeklif.id && proposals.some(x => x.id === window._duzenTeklif.id && x.durum === 'bekliyor')) { window._teklifDegisecek = [window._duzenTeklif.id]; return true; }   // V12.84: düzenleme sorulmadan eskisinin yerine geçer
   const tn = _telNorm(phone); if (!tn) return true;
   const me = currentUser?.Email || '';
@@ -2598,6 +2599,23 @@ window._destekIade = async (saleNo, iade) => {
     }
     destekYukle();
   } catch (e) { console.warn('destek iade:', e && e.message); }
+};
+// V13.3: sevkiyatı silinmiş/iptal/iade satışların destek adedini geri açar (eski silmeler sayacı serbest bırakmıyordu)
+window._destekOnar = async () => {
+  const L0 = window.Prim && window.Prim.destekListe ? window.Prim.destekListe() : null; if (!L0) return { hata: 'Kampanya listesi yüklenmedi', serbest: [] };
+  const ids = [...new Set(L0.filter(d => d && d.id && (d.limit || 0) > 0).map(d => d.id))], serbest = new Set(), durum = {};
+  for (const id of ids) {
+    const sn = await getDoc(doc(_db, 'destekSayac', id)); if (!sn.exists()) continue; const sat = Object.keys(sn.data().satislar || {});
+    for (const no of sat) {
+      if (!(no in durum)) { try { const r = await getDoc(doc(_db, 'sevkiyatlar', no)); const v = r.exists() ? r.data() : null; durum[no] = !!(v && (v.silindi || v.iptal || v.iade)); } catch (_e) { durum[no] = false; } }
+      if (!durum[no]) continue;
+      await runTransaction(_db, async tx => {
+        const ref = doc(_db, 'destekSayac', id), s2 = await tx.get(ref); if (!s2.exists()) return; const v = s2.data(), a = v.satislar && v.satislar[no]; if (a == null) return;
+        const m = { ...v.satislar }; delete m[no]; tx.set(ref, { kullanilan: Math.max(0, (Number(v.kullanilan) || 0) - a), satislar: m, t: Date.now() });
+      }); serbest.add(no);
+    }
+  }
+  destekYukle(); return { serbest: [...serbest] };
 };
 setInterval(() => { try { if (currentUser) { if (window.Prim && window.Prim.ayarYukle) window.Prim.ayarYukle(false).catch(() => {}); destekYukle(); } } catch (_e) { /* yoksay */ } }, 300000);
 
@@ -8579,6 +8597,18 @@ async function _finalizeAksiyonIc() {
       if (_ik === false) return;   // personel vazgeçti → indirimi düzenlesin
       _indirimDenetim = _ik;
     } catch (_e) { console.warn('indirim sınırı kontrolü:', _e && _e.message); }
+    try {   // V13.6: kaydetmeden önce destek adetlerini CANLI oku; adet bitmişse personeli uyar (sayaç cihazda eski kalmış olabilir)
+      const _dk0 = destekKullanimHesapla(basket);
+      if (_dk0.length) {
+        await destekTazele(_dk0);
+        const _ds0 = {}; _dk0.forEach(x => { _ds0[x.id] = (_ds0[x.id] || 0) + (Number(x.adet) || 1); });
+        const _as0 = Object.keys(_ds0).filter(id => { const k = window.Prim.destekKalan(_destekListe, id, _destekSayac); return k != null && k < _ds0[id]; });
+        if (_as0.length) {
+          const _ok0 = await ayConfirm('⚠️ Bu desteklerin adedi başka satışla dolmuş:\n\n' + _as0.map(id => '• ' + String(id).replace('~', ' · ')).join('\n') + '\n\nDevam ederseniz satış "sorunlu" olarak kaydedilir ve yönetici fiyat farkını size sorabilir.\n\nYine de kaydedilsin mi?');
+          if (!_ok0) return;
+        }
+      }
+    } catch (_e) { /* V13.6: kontrol satışı ASLA engellemez */ }
     const saleNo = await satisNoUret(_satisNoHarf(abakusSelection, _abOdemeEk(abakusSelection)), _satisNokta);   // V11.65: AYG + mağaza + ödeme + YYMMDD + sıra + kontrol
 
     let odemeTipi = 'nakit',
@@ -9507,45 +9537,63 @@ function bulkPrintProposals() {
   win.document.close();
 }
 
-// Modül 3: Teklif birleştirme — aynı müşterinin seçili tekliflerini tek sözleşmede topla
+// V13.0: Teklif birleştirme — seçili bekleyen teklifler TEK sepette toplanır (güncel fiyat + manuel indirimler korunur);
+// teklif kaydedilince eski teklifler iptal edilip birleşik teklifin yerine geçer. Müşteri bilgisi ilk tekliften gelir.
 async function mergeProposals() {
   const ids = _getSelectedPropIds();
   if (ids.length < 2) { ayAlert('Birleştirmek için en az 2 teklif seçin.'); return; }
   const selected = ids.map(id => proposals.find(p => p.id === id)).filter(Boolean);
-
-  // Müşteri tutarlılık kontrolü
-  const names = [...new Set(selected.map(p => (p.custName||'').toLowerCase().trim()))];
-  if (names.length > 1) {
-    if (!(await ayConfirm(`Farklı müşterilere ait teklifler seçildi (${names.join(', ')}). Yine de birleştir?`))) return;
+  const kapali = selected.filter(p => p.durum !== 'bekliyor' || isExpired(p));
+  if (kapali.length) { ayAlert('Yalnız bekleyen teklifler birleştirilir. Kapalı / süresi dolmuş teklif seçili: ' + kapali.map(p => p.custName || '?').join(', ') + (isAdmin() ? '\n\n(Yönetici: önce teklifi “Yeniden aç” ile açın.)' : '')); return; }
+  const tels = [...new Set(selected.map(p => _telNorm(p.phone || '')).filter(Boolean))], names = [...new Set(selected.map(p => String(p.custName || '').toLowerCase().trim()).filter(x => x && x !== '-'))];
+  if (tels.length > 1 || names.length > 1) {
+    if (!(await ayConfirm('Seçilen teklifler farklı müşterilere ait görünüyor (' + (names.join(', ') || tels.join(', ')) + ').\n\nYine de tek sepette birleştirilsin mi?'))) return;
   }
-
-  // Tüm ürünleri ve toplamları birleştir
-  const allUrunler = selected.flatMap(p => p.urunler || []);
-  const toplamNakit = allUrunler.reduce((s,u) => s + Number(u.nakit||u.fiyat||0), 0);
-  const toplamItemDisc = allUrunler.reduce((s,u) => s + Number(u.itemDisc||0), 0);
-  const toplamOdeme = toplamNakit - toplamItemDisc;
   const rep = selected[0];
-
-  const pdfData = {
-    belgeNo:      'BIRLESTIRME-' + Date.now().toString(36).toUpperCase().slice(-6),
-    tarih:        new Date().toLocaleDateString('tr-TR'),
-    musteriIsim:  rep.custName || '—',
-    telefon:      rep.phone || '—',
-    satici:       _saticiAdi(rep.user, rep.userAd),
-    not:          `Birleştirilen teklifler: ${selected.map(p=>'#'+(p.id||'').slice(-6)).join(', ')}`,
-    odemeTipi:    'nakit',
-    kartAdi: '', taksitSayisi: 0, aylikTaksit: 0,
-    toplamOdeme,
-    toplamIndirim: toplamItemDisc,
-    ekIndirim: 0,
-    pazarlikNotu: '',
-    urunler: allUrunler
-  };
-
-  haptic(20);
-  const html = buildPremiumPDF('BİRLEŞİK TEKLİF', pdfData);
-  _openPdfWindow(html);
+  const merged = { ...rep, urunler: selected.flatMap(p => (p.urunler || []).map(u => ({ ...u }))), not: [...new Set(selected.map(p => p.not).filter(Boolean))].join(' | ') };
+  const ok = await teklifSepeteEkle(null, merged);
+  if (!ok) return;
+  const D = { id: rep.id, user: rep.user, ts: rep.ilkTs || rep.ts, custName: rep.custName || '', phone: rep.phone || '', sureBitis: rep.sureBitis || '', gizlilik: rep.gizlilik || 'acik', not: merged.not || '', birlesen: selected.map(p => p.id) };
+  window._duzenTeklif = D;
+  try { localStorage.setItem('aygun_duzen', JSON.stringify(D)); } catch (_e) { /* yoksay */ }
+  sepetNotKur(merged.not || '');
+  _revizeBaslik();
+  clearBulkSelection();
+  const ct = document.getElementById('change-toast');
+  if (ct) { const el = document.createElement('div'); el.className = 'toast-item'; el.innerHTML = '<span>🔗</span><span style="flex:1">' + selected.length + ' teklif birleştirildi. İndirim/ödemeyi kontrol edip teklifi kaydedin; eski teklifler iptal olur.</span>'; ct.appendChild(el); setTimeout(() => el.remove(), 5000); }
 }
+
+// V13.0: yönetici her teklif sürecini düzenleyebilir (kapalı teklifi yeniden aç, süre uzat) — personelin teklifi dahil
+async function propYenidenAc(id) {
+  if (!isAdmin()) return;
+  const p = proposals.find(x => x.id === id); if (!p) return;
+  const durumAd = { satisDondu: 'Satışa döndü', iptal: 'İptal', sureDoldu: 'Süresi doldu' }[p.durum] || p.durum;
+  if (!(await ayConfirm('Teklif “' + durumAd + '” durumundan tekrar BEKLİYOR durumuna alınsın mı?' + (p.durum === 'satisDondu' ? '\n\nDikkat: bu işlem satış kaydını değiştirmez, yalnız teklifi açar.' : '')))) return;
+  const bit = new Date(); bit.setDate(bit.getDate() + 3);
+  const gelecek = p.sureBitis && new Date(p.sureBitis) >= new Date(new Date().setHours(0, 0, 0, 0));
+  const f = { durum: 'bekliyor', archivedAt: null, iptalNedeni: null, yenidenAcildi: { t: new Date().toISOString(), u: currentUser?.Email || '', onceki: p.durum } };
+  if (!gelecek) f.sureBitis = bit.toISOString().slice(0, 10);
+  Object.assign(p, f); delete p.archivedAt;
+  try { localStorage.setItem('aygun_proposals', JSON.stringify(proposals)); } catch (_e) { /* yoksay */ }
+  await fbUpdateProp(id, f);
+  renderProposals(); const al = document.getElementById('admin-proposals-list'); if (al) renderProposals(al, true);
+  haptic(18);
+}
+async function propSureUzat(id) {
+  if (!isAdmin()) return;
+  const p = proposals.find(x => x.id === id); if (!p) return;
+  const g = await ayPrompt('Süre kaç gün uzatılsın? (bugünden itibaren)', '3');
+  const n = parseInt(g, 10); if (!(n > 0 && n <= 60)) return;
+  const bit = new Date(); bit.setDate(bit.getDate() + n);
+  const f = { sureBitis: bit.toISOString().slice(0, 10) };
+  if (p.durum === 'sureDoldu') { f.durum = 'bekliyor'; f.archivedAt = null; }
+  Object.assign(p, f); if (f.archivedAt === null) delete p.archivedAt;
+  try { localStorage.setItem('aygun_proposals', JSON.stringify(proposals)); } catch (_e) { /* yoksay */ }
+  await fbUpdateProp(id, f);
+  renderProposals(); const al = document.getElementById('admin-proposals-list'); if (al) renderProposals(al, true);
+  haptic(18);
+}
+window.propYenidenAc = propYenidenAc; window.propSureUzat = propSureUzat;
 
 async function deleteProp(id) {
   if(!isAdmin()) return;
@@ -14043,6 +14091,7 @@ function _renderFunnelHTML(cont, aktifFiltre, s) {
 // loadFunnelAnaliz üzerine filtre değişkeni ekle (butonlar için)
 loadFunnelAnaliz.filtre = 'saha';
 
+window.switchAdminTab = (...a) => switchAdminTab(...a);   // V13.0: yönetici özet ekranından doğrudan sekme açma
 window.openAdmin = async function() {
   console.log("Admin Paneli Açılıyor, Kullanıcı:", currentUser?.Email);
   
