@@ -232,6 +232,27 @@ if (localStorage.getItem('aygun_authmode') === '1') {
     }
   }).catch(() => {});
 }
+// V14.3: oturum çalışırken kapanırsa (belirteç yenilenemedi/iptal) personel fark etmeden satış kaydedemez hale geliyordu → net uyarı şeridi
+function _oturumKoptuSerit() {
+  try {
+    if (document.getElementById('oturum-serit')) return;
+    const b = document.createElement('div'); b.id = 'oturum-serit';
+    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483200;background:#b91c1c;color:#fff;padding:12px;font:600 .92rem/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.4)';
+    const m = document.createElement('div'); m.textContent = '⚠️ Oturumunuz kapandı. Şu an satış kaydedilemez. “Yeniden giriş yap”a basıp şifrenizle girin. Kaydedilmemiş satışlar bu cihazda saklıdır, kaybolmaz.';
+    const bt = document.createElement('button'); bt.type = 'button'; bt.textContent = 'Yeniden giriş yap';
+    bt.style.cssText = 'margin-top:8px;width:100%;min-height:42px;border-radius:8px;border:0;background:#fff;color:#b91c1c;font-weight:700;font-size:.95rem;cursor:pointer';
+    bt.addEventListener('click', () => { try { localStorage.removeItem('aygun_user'); localStorage.removeItem('aygun_authmode'); } catch (_e) { /* yoksay */ } location.reload(); });
+    b.appendChild(m); b.appendChild(bt); document.body.appendChild(b);
+  } catch (_e) { /* yoksay */ }
+}
+_auth.authStateReady().then(() => {
+  _auth.onAuthStateChanged(u => {
+    try {
+      if (!u && typeof currentUser !== 'undefined' && currentUser) _oturumKoptuSerit();
+      else if (u) { const b = document.getElementById('oturum-serit'); if (b) b.remove(); }
+    } catch (_e) { /* yoksay */ }
+  });
+}).catch(() => {});
 // ✅ Rev 8.3 — QA doğrulama etiketi: F12 konsolunda hangi build'in
 // çalıştığını hemen görmek için (bkz. index.html'deki app.js?v=... ve
 // service-worker.js'deki CACHE_VERSION ile eşleşmeli). Aynı zamanda
@@ -244,7 +265,7 @@ if (localStorage.getItem('aygun_authmode') === '1') {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V14.2-20261225-0542';
+const APP_BUILD_VERSION = 'V14.4-20261226-0304';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -5036,7 +5057,8 @@ function renderCampaignPills(item, idx) {
         + `</span>`;
     }
 
-    return `<button type="button"${clickAttr} title="${_esc(camp.metin)}" `
+    const kpSinif = disabled ? 'kp-c kp-dis' : (sel && pending) ? 'kp-c kp-pen' : sel ? 'kp-c kp-sel' : 'kp-c';   // V14.4: mobil kart görünümü için durum sınıfı
+    return `<button type="button" class="${kpSinif}"${clickAttr} title="${_esc(camp.metin)}" `
       + `style="${baseStyle}${style}">`
       + (icon ? `<span style="font-size:.68rem;line-height:1">${icon}</span>` : '')
       + `<span style="margin-left:1px">${label}</span>`
@@ -5095,7 +5117,7 @@ function renderCampaignPills(item, idx) {
       + `</div>`
     : '';
 
-  return sigNot + `<div style="margin-top:4px;line-height:2">${pills}${summaryRow}</div>`;
+  return sigNot + `<div class="kp-wrap" style="margin-top:4px;line-height:2">${pills}${summaryRow}</div>`;
 }
 
 function setItemDisc(idx, val) {
@@ -5213,16 +5235,17 @@ function _buildAdminCartHTML() {
     const nakitNet    = Math.max(0, efektifFiyat - (projeAktif || hasOverride ? 0 : itemDisc));
     const hasDisc     = !projeAktif && !hasOverride && itemDisc > 0;
 
+    const _kh = renderCampaignPills(item, idx) + sigortaSecimHtml(item, idx);   // V14.4: boş kampanya hücresi mobilde gizlenir
     rows += `<tr class="${hasDisc ? 'row-has-disc' : ''}${projeAktif ? ' row-proje-aktif' : ''}${hasOverride ? ' row-override-aktif' : ''}">
-      <td style="width:30px; text-align:center;">
+      <td class="c-chk" style="width:30px; text-align:center;">
         <input type="checkbox" class="cart-item-checkbox" value="${idx}" style="width:18px; height:18px; cursor:pointer;">
       <\/td>
-      <td><span class="product-name" style="font-size:.74rem">${item.urun}</span><\/td>
-      <td class="${item.stok === 0 ? 'cart-stok-0' : ''}" style="font-size:.71rem">${item._hizmet ? '—' : item.stok}<\/td>
-      <td style="max-width:150px;vertical-align:middle">
-        ${renderCampaignPills(item, idx)}${sigortaSecimHtml(item, idx)}
+      <td class="c-urun"><span class="product-name" style="font-size:.74rem">${item.urun}</span><\/td>
+      <td class="c-stok ${item.stok === 0 ? 'cart-stok-0' : ''}" data-l="Stok" style="font-size:.71rem">${item._hizmet ? '—' : item.stok}<\/td>
+      <td class="c-kamp${_kh.trim() ? '' : ' c-bos'}" style="max-width:150px;vertical-align:middle">
+        ${_kh}
       <\/td>
-      <td style="padding:3px 5px;vertical-align:middle">
+      <td class="c-liste" data-l="Liste fiyatı" style="padding:3px 5px;vertical-align:middle">
         <div style="display:flex;align-items:center;gap:2px">
           <input type="number" class="item-nakit-override" data-idx="${idx}"
             value="${hasOverride ? item._nakitOverride : ''}"
@@ -5238,7 +5261,7 @@ function _buildAdminCartHTML() {
           ${hasOverride ? `<button onclick="setNakitOverride(${idx},'')" style="background:none;border:none;color:#f97316;cursor:pointer;padding:1px;font-size:.75rem" title="Sıfırla">✕</button>` : ''}
         </div>
       <\/td>
-      <td style="padding:4px 6px">
+      <td class="c-ind" data-l="Satır indirimi" style="padding:4px 6px">
         ${projeAktif
           ? (() => {
               // SATIR İND. kısmına indirim tutarı değil kampanya kimliği (grup) gösterilir
@@ -5259,8 +5282,8 @@ function _buildAdminCartHTML() {
           ${hasDisc ? '<button onclick="setItemDisc(' + idx + ', 0); clearAllCampaigns(' + idx + ');" style="background:none;border:none;color:#94a3b8;cursor:pointer;padding:1px;font-size:.75rem;line-height:1" title="İndirimi sıfırla">✕</button>' : ''}
         </div>`}
       <\/td>
-      <td class="cart-price${hasDisc ? ' cart-price-net' : ''}">${(hasDisc || projeAktif || hasOverride) ? fmt(nakitNet) : ''}<\/td>
-      <td><button class="remove-btn haptic-btn" onclick="removeFromBasket(${idx})">×</button><\/td>
+      <td class="cart-price c-net${hasDisc ? ' cart-price-net' : ''}" data-l="Net">${(hasDisc || projeAktif || hasOverride) ? fmt(nakitNet) : ''}<\/td>
+      <td class="c-sil"><button class="remove-btn haptic-btn" onclick="removeFromBasket(${idx})" aria-label="Ürünü sil">×</button><\/td>
     <\/tr>`;
   });
 
@@ -5294,7 +5317,7 @@ function _buildAdminCartHTML() {
     <td><\/td>
   <\/tr>`;
 
-  return `<table class="cart-table">
+  return `<table class="cart-table ct-admin">
     <thead>
       <th style="width:30px"></th><th>Ürün</th><th>Stok</th><th>Kampanya</th><th>Liste</th><th style="min-width:70px">Satır İnd.</th><th>Net</th><th></th>
     </thead>
@@ -5308,18 +5331,19 @@ function _buildUserCartHTML() {
   let rows = '';
 
   basket.forEach((item, idx) => {
+    const _kh2 = String(item.aciklama == null ? '' : item.aciklama).replace(/[-\s]/g, '') + sigortaSecimHtml(item, idx);
     rows += `<tr>
-      <td style="width:30px; text-align:center;">
+      <td class="c-chk" style="width:30px; text-align:center;">
         <input type="checkbox" class="cart-item-checkbox" value="${idx}" style="width:18px; height:18px; cursor:pointer;">
       <\/td>
-      <td><span class="product-name" style="font-size:.75rem">${item.urun}</span><\/td>
-      <td class="${item.stok === 0 ? 'cart-stok-0' : ''}">${item._hizmet ? '—' : item.stok}<\/td>
-      <td style="font-size:.65rem;color:var(--text-3);max-width:90px;word-break:break-word">${item.aciklama}${sigortaSecimHtml(item, idx)}<\/td>
-      <td class="cart-price">${fmt(item.dk)}<\/td>
-      <td class="cart-price">${fmt(item.awm)}<\/td>
-      <td class="cart-price">${fmt(item.tek)}<\/td>
-      <td class="cart-price">${fmt(item.nakit)}<\/td>
-      <td><button class="remove-btn haptic-btn" onclick="removeFromBasket(${idx})">×</button><\/td>
+      <td class="c-urun"><span class="product-name" style="font-size:.75rem">${item.urun}</span><\/td>
+      <td class="c-stok ${item.stok === 0 ? 'cart-stok-0' : ''}" data-l="Stok">${item._hizmet ? '—' : item.stok}<\/td>
+      <td class="c-kamp${_kh2.trim() ? '' : ' c-bos'}" style="font-size:.65rem;color:var(--text-3);max-width:90px;word-break:break-word">${item.aciklama}${sigortaSecimHtml(item, idx)}<\/td>
+      <td class="cart-price c-p" data-l="D.Kart">${fmt(item.dk)}<\/td>
+      <td class="cart-price c-p" data-l="4T AWM">${fmt(item.awm)}<\/td>
+      <td class="cart-price c-p" data-l="Tek Çekim">${fmt(item.tek)}<\/td>
+      <td class="cart-price c-p" data-l="Nakit">${fmt(item.nakit)}<\/td>
+      <td class="c-sil"><button class="remove-btn haptic-btn" onclick="removeFromBasket(${idx})" aria-label="Ürünü sil">×</button><\/td>
     <\/tr>`;
   });
 
@@ -5335,14 +5359,14 @@ function _buildUserCartHTML() {
 
   const tot = `<tr class="total-row">
     <td colspan="4" style="text-align:right;font-weight:700">NET TOPLAM<\/td>
-    <td class="cart-price">${fmt(t.dk - getDisc(t.dk))}<\/td>
-    <td class="cart-price">${fmt(t.awm - getDisc(t.awm))}<\/td>
-    <td class="cart-price">${fmt(t.tek - getDisc(t.tek))}<\/td>
-    <td class="cart-price">${fmt(t.nakit - discVal)}<\/td>
+    <td class="cart-price" data-l="D.Kart">${fmt(t.dk - getDisc(t.dk))}<\/td>
+    <td class="cart-price" data-l="4T AWM">${fmt(t.awm - getDisc(t.awm))}<\/td>
+    <td class="cart-price" data-l="Tek Çekim">${fmt(t.tek - getDisc(t.tek))}<\/td>
+    <td class="cart-price" data-l="Nakit">${fmt(t.nakit - discVal)}<\/td>
     <td><\/td>
   <\/tr>`;
 
-  return `<table class="cart-table">
+  return `<table class="cart-table ct-user">
     <thead>
       <th style="width:30px"></th><th>Ürün</th><th>Stok</th><th>Açıklama</th><th>D.Kart</th><th>4T AWM</th><th>Tek Çekim</th><th>Nakit</th><th></th>
     </thead>
@@ -8068,7 +8092,7 @@ async function _obDene(saleNo) {
 }
 const _OB_SURE = 'aygun_yazim_sure';
 function _obSureYaz(k) { try { const a = JSON.parse(localStorage.getItem(_OB_SURE) || '[]'); a.push(k); localStorage.setItem(_OB_SURE, JSON.stringify(a.slice(-15))); } catch (_e) { /* yoksay */ } }
-function _obSureMetni() { try { return JSON.parse(localStorage.getItem(_OB_SURE) || '[]').slice(-8).map(k => (k.id || '') + ' ' + (k.sonunda ? 'ONAY GEÇ GELDİ ' : '') + Math.round((k.ms || 0) / 1000) + 'sn' + (k.kod ? ' ' + k.kod : '') + (k.lp ? ' LP' : '')).join('\n'); } catch (_e) { return ''; } }
+function _obSureMetni() { try { return JSON.parse(localStorage.getItem(_OB_SURE) || '[]').slice(-8).map(k => (k.id || '') + ' ' + (k.sonunda ? (k.red ? 'GEÇ RED GELDİ ' : 'ONAY GEÇ GELDİ ') : '') + Math.round((k.ms || 0) / 1000) + 'sn' + (k.kod ? ' ' + k.kod : '') + (k.lp ? ' LP' : '')).join('\n'); } catch (_e) { return ''; } }
 let _obSonBaglan = 0;
 // Takılma: yazma onayı zamanında gelmedi → (1) cihaza uzun-yoklama bayrağı (sonraki açılışta etkin), (2) bağlantıyı bir kez yeniden kur (3 dk'da en çok bir kez)
 function _obTikanma() {
@@ -8112,6 +8136,7 @@ function _obBannerGuncelle() {
     document.body.appendChild(b);
   }
   const son = o[idler[idler.length - 1]];
+  if (son && son.hata && /permission-denied|oturum-yok/.test(String(son.hata)) && (() => { try { return !_auth.currentUser; } catch (_e) { return false; } })()) { b.querySelector('#outbox-mesaj').textContent = '⚠️ ' + idler.length + ' satış gönderilmeyi bekliyor (' + idler.join(', ') + '). Oturumunuz kapalı: çıkış yapıp şifrenizle yeniden girin. Satış bu cihazda saklı, kaybolmaz. Çerez / site verisini SİLMEYİN.'; clearTimeout(_obZm); if (!_obCalisiyor) _obZm = setTimeout(() => _obTumunuDene(false), _obBekle); return; }
   b.querySelector('#outbox-mesaj').textContent = '⚠️ ' + idler.length + ' satış SUNUCUYA ULAŞMADI (' + idler.join(', ') + '). Çerez / site verisini SİLMEYİN. İnterneti kontrol edin; otomatik denenecek.' + (son && son.hata ? ' [Teknik: ' + son.hata + (son.asama ? ' · ' + son.asama : '') + ']' : '');
   clearTimeout(_obZm); if (!_obCalisiyor) _obZm = setTimeout(() => _obTumunuDene(false), _obBekle);
 }
@@ -8121,7 +8146,7 @@ async function _obOnayBekle(saleNo, salesSoz) {
   const t0 = Date.now(), lp = (() => { try { return localStorage.getItem('aygun_lp') === '1'; } catch (_e) { return false; } })();
   const s = await _obZaman(salesSoz, 5000).catch(e => ({ ok: false, kod: _obKod(e) }));
   _obSureYaz({ id: saleNo, ms: Date.now() - t0, kod: (!s || s.ok === false) ? ((s && s.kod) || 'zaman-asimi') : '', lp });
-  if (s && s.ok === false && s.kod === 'zaman-asimi') { _obTikanma(); Promise.resolve(salesSoz).then(() => _obSureYaz({ id: saleNo, ms: Date.now() - t0, sonunda: true, lp })).catch(() => {}); }   // V11.62: gecikme ölçülür + onay geç gelirse ne kadar sürdüğü kaydedilir
+  if (s && s.ok === false && s.kod === 'zaman-asimi') { _obTikanma(); Promise.resolve(salesSoz).then(r => { const bas = !(r && r.ok === false); _obSureYaz({ id: saleNo, ms: Date.now() - t0, sonunda: true, red: !bas, kod: bas ? '' : ((r && r.kod) || ''), lp }); if (bas) { const o = _obOku(); if (o[saleNo]) { o[saleNo].salesAck = true; _obYaz(o); } } }).catch(() => {}); }   // V11.62: gecikme ölçülür + onay geç gelirse ne kadar sürdüğü kaydedilir
   if (!s || s.ok === false) { ok = false; kod = (s && s.kod) || 'zaman-asimi'; }
   else {
     await _obZaman(waitForPendingWrites(_db), 4000).catch(() => { ok = false; kod = 'zaman-asimi'; });
@@ -8438,6 +8463,9 @@ async function _finalizeAksiyonIc() {
     await ayAlert('Sepet boş!');
     return;
   }
+  try {   // V14.3: oturum kapanmışsa satış sessizce reddedilmesin; sepete dokunmadan uyar
+    if (currentUser && !_auth.currentUser) { await _auth.authStateReady(); if (!_auth.currentUser) { _oturumKoptuSerit(); await ayAlert('⚠️ Oturumunuz kapanmış. Satış şu an kaydedilemez.\n\nÜstteki kırmızı şeritten “Yeniden giriş yap”a basın.'); return; } }
+  } catch (_e) { /* kontrol yapılamadıysa satışı engelleme */ }
 
   // V11.36b: düz kesme işareti (') → ’ ; ad HTML-kaçışlı saklandığı için "O&#39;Neil" görünüp PDF'te çift kaçışa düşüyordu
   const _adHam = _boslukDuzelt(document.getElementById('cust-name')?.value).replace(/'/g, '’');   // V11.36: çift boşluk temizlenir
@@ -17056,15 +17084,13 @@ function checkUpsellOpportunities() {
       <span class="bundle-pill-icon" style="color:${iconColor[s.icon]||'#6366f1'}">${s.icon||'⌗'}</span>
       <div class="bundle-pill-body">
         <span class="bundle-pill-urun">${s.urun}</span>
-        ${s.gam ? `<span class="bundle-pill-gam">${s.gam}</span>` : ''}
+        <span class="bundle-pill-gam">${s.gam ? s.gam : ''}${s.gam && s.nakit > 0 ? ' · ' : ''}${s.nakit > 0 ? '<b>' + fmt(s.nakit) + '</b>' : ''}</span>
       </div>
-      ${s.nakit > 0 ? `<span class="bundle-pill-price">${fmt(s.nakit)}</span>` : ''}
-      <span class="bundle-pill-add">＋</span>
+      <span class="bundle-pill-add" aria-hidden="true">＋</span>
     </div>`).join('');
 
   container.innerHTML = `
     <div class="bundle-bar-header">
-      <span>🎁</span>
       <span class="bundle-bar-title">Birlikte alınabilir</span>
     </div>
     <div class="bundle-pills-row">${cards}</div>`;
