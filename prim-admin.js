@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V14.9-20261228-1141';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V14.9-20261228-1141';
+import * as P from './prim.js?v=V14.11-20261228-1645';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V14.11-20261228-1645';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -530,7 +530,7 @@ function primDugme() {   // V14.6: yönetici için alt çubukta ayrı 💰 Prim 
   if (!b) {
     b = document.createElement('button'); b.className = 'tab-btn'; b.id = 'tab-btn-prim'; b.type = 'button'; b.title = 'Prim — yönetici'; b.style.position = 'relative';
     b.innerHTML = '<span class="tab-icon" style="position:relative">💰</span><span class="tab-label">Prim</span>';
-    b.onclick = () => { try { Promise.resolve(window.openAdmin()).then(() => { try { window.switchAdminTab('prim'); } catch (_e) { /* */ } }); } catch (_e) { /* */ } };
+    b.onclick = () => { try { window.openAdmin('prim'); } catch (_e) { /* */ } };   // V14.10
     adm.insertAdjacentElement('afterend', b);
   }
   b.style.display = 'flex'; return b;
@@ -588,7 +588,12 @@ function anlikHtml() {   // üst özet şeridi: uyarılar artık aşağıdaki So
   if (anlikMesaj) h += '<div class="pa-not" style="margin:-4px 2px 10px">' + esc(anlikMesaj) + '</div>';
   return h;
 }
-function bekleyenHtml(q) {
+function bekleyenHtml(q) {   // V14.10: uzun liste varsayılan KAPALI; başlıkta sayı görünür (arama/kişi süzgecinde açık gelir)
+  const ic = bekleyenIc(q); if (!ic) return '';
+  const say = (ic.match(/Teslim bekleyen uyarılı satışlar · (\d+)/) || [])[1] || '';
+  return '<details class="pa2-det" data-pa-det="bek"' + ((detAcik.has('bek') || q || sorunKisi) ? ' open' : '') + '><summary>🕓 Teslim bekleyen uyarılı satışlar · ' + say + '</summary>' + ic.replace(/<div class="pa2-bek-b">[\s\S]*?<\/small><\/div>/, '<div class="pa2-alt" style="margin:0 0 8px">Satış anında tespit edildi. Teslim edilince prim hesaplanır ve satırlar listeye normal düşer.</div>') + '</details>';
+}
+function bekleyenIc(q) {
   let l = anlikBekleyen(); if (sorunKisi) l = l.filter(x => String((x.sale && x.sale.user) || '').toLowerCase() === String(sorunKisi).toLowerCase()); if (q) l = l.filter(x => P.norm([x.id, musteriAd(x.sale), x.sale.userAd].join(' ')).includes(q));
   if (!l.length) return '';
   return '<div class="pa2-bek"><div class="pa2-bek-b">🕓 Teslim bekleyen uyarılı satışlar · ' + l.length + '<small>Satış anında tespit edildi. Teslim edilince prim hesaplanır ve bu satırlar listeye normal satır olarak düşer.</small></div>'
@@ -1645,7 +1650,6 @@ function topluHtml() {
     + '<div class="oz-yuk"><button type="button" class="pa-btn gri" id="pa-oz-sablon">📄 Şablonu indir (mevcutlarla)</button><input type="file" id="pa-oz-dosya" accept=".xlsx" class="pa-giris"><button type="button" class="pa-btn" id="pa-oz-yukle">📤 Yükle ve önizle</button></div>' + (ozYuk ? ozYukHtml() : '')
     + elleEkleBar() + '<div class="oz-secili"><span id="pa-oz-say">' + ozSec.size + ' seçili</span> · satırları işaretleyip ilgili bölümün düğmelerini kullanın</div>'
     + ozAraHtml(ozSayMetin(T)) + ozSekmeBar() + aktifListe
-    + '<div class="pa-sat" style="grid-template-columns:1fr 120px;margin:10px 0"><span>💳 <b>Parçalı kart ödemesi</b> <small>(0 = yalnız admin görür, 1 = personel de kullanır; iki kartla ödemede)</small></span>' + gir(['parcaliKart'], T.parcaliKart || 0) + '</div>'
     + '<div class="pa-sat" style="grid-template-columns:1fr 120px;margin:10px 0"><span>🎯 <b>Fırsat satışı puanı</b> <small>(teklif en az 1 gün sonra satışa dönünce, teklifi veren personele)</small></span>' + gir(['firsatPuan'], T.firsatPuan || 0) + '</div>'
     + '<p class="pa-not" style="margin-top:8px">🏷 <b>Firma (feragat)</b> karlılıktan verilen özel fiyattır, mahsup faturasına girmez, "karlılık feragatı" raporunda görünür. 🏭 <b>Marka</b> sübvansiyonu mahsup raporuna girer. Adet limiti ÜRÜN başınadır (ID kampanya adıdır; mağaza geneli sayılır).</p></div>';
 }
@@ -2286,9 +2290,11 @@ function ozetKur() {
   setInterval(ozetGorunum, 700);
   anlikBaslat(); ayarYukle(false).then(ozetGorunum).catch(() => {}); ozetSonucYukle(false); setInterval(() => { if (document.body.classList.contains('oz13-ac')) ozetSonucYukle(false); }, 600000); ozetGorunum();
 }
-const ozetKurZ = setInterval(() => { try { ozetKur(); if (ozetKurulu) clearInterval(ozetKurZ); } catch (_e) { /* yoksay */ } }, 2000);   // V14.2: kurulunca yoklama durur
+let ozetKurZ = null, ozetKurAralik = 2000;
+function ozetKurTik() { try { ozetKur(); if (ozetKurulu) { clearInterval(ozetKurZ); return; } const ap = document.getElementById('app-content'); if (ap && ap.style.display !== 'none' && !yonetici() && ozetKurAralik < 20000) { ozetKurAralik = 20000; clearInterval(ozetKurZ); ozetKurZ = setInterval(ozetKurTik, ozetKurAralik); } } catch (_e) { /* yoksay */ } }
+ozetKurZ = setInterval(ozetKurTik, ozetKurAralik);   // V14.10: kurulunca yoklama durur; personelde 2 sn yerine 20 sn (yönetici girişi yine yakalanır)
 
-W.PrimAdmin = { ozetGit, anlikTara, xlsxIndir, otoYayin, arkaPlan, ac, yenile: () => { taslak = null; return ac(modu); }, versiyon: 'V12.11' };
+W.PrimAdmin = { ozetGit, anlikTara, xlsxIndir, otoYayin, arkaPlan, ac, yenile: () => { taslak = null; return ac(modu); }, versiyon: 'V14.10' };
 
 // ── V12.7: Premium admin teması (tüm admin paneli) ───────────────────────────
 (function premiumTema() {
