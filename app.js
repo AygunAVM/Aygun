@@ -265,7 +265,7 @@ _auth.authStateReady().then(() => {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V14.8-20261228-0525';
+const APP_BUILD_VERSION = 'V14.9-20261228-1141';
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
 // ✅ Rev 8.8 — 'V8.8-20260729-1927' → 'V8.8 · 29.07.2026 19:27' okunabilir
@@ -7061,7 +7061,7 @@ async function tahDuzenle(id) {
   window._abTah = window._abTah.map(x => x.id === id ? { ...r, id } : x); abakusSelection = null; _abKaydirKoru(() => calcAbakus());
 }
 // V12.93: Parçalı kart — açık mı (admin her zaman; personel için Admin → Prim → Ayarlar anahtarı) ve mağaza kartları (taksit → en düşük oran, Abaküsle aynı kaynak)
-function _parcaliAcik() { try { return isAdmin() || !!(window.Prim && window.Prim.ayar && window.Prim.ayar().parcaliKart); } catch (_e) { return false; } }
+function _parcaliAcik() { return true; }   // V14.9: parçalı ödeme tüm kullanıcılara açık (eskiden Prim ayarı 0 iken yalnız admin görüyordu)
 function parcaliKartListe() {
   const harita = {};
   (typeof allRates !== 'undefined' ? allRates : []).filter(r => !_ucPSatirMi(r) && String(r.Tip || '').toLowerCase() !== 'kredi' && r.Kart).forEach(r => {
