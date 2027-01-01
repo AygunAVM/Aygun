@@ -5,8 +5,8 @@
 //   Ayarlar : KDV, gam/ürün/sigorta oranları, ekstra prim, hedefler, dönem dağılımı, gölge mod
 //  Firestore: meta/primAyarlar · meta/primHedefler (yalnız Admin) · primOzet/{ay__eposta} (personel kendi dokümanını okur)
 // ═══════════════════════════════════════════════════════════════
-import * as P from './prim.js?v=V14.22-20270101-0028';
-import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V14.22-20270101-0028';
+import * as P from './prim.js?v=V14.23-20270101-1207';
+import { esc, TL, TL2, PY, kopru, kullanici, yonetici, ayar, ayarYukle, ayarUygula, cssEkle } from './prim-personel.js?v=V14.23-20270101-1207';
 
 const W = window, $ = id => document.getElementById(id);
 const kok = () => $('admin-prim-body');
@@ -1643,7 +1643,7 @@ function odOnTablo(y) {
   const adlar = { yeni: '🆕 Yeni', guncelle: '✏️ Güncellenecek', hata: '⛔ Hatalı' }, gor = y.liste.filter(x => x.durum !== 'ayni'), kisa = gor.filter(x => x.durum === 'hata').concat(gor.filter(x => x.durum !== 'hata').slice(0, 30));
   return '<div class="oz-on"><b>💳 Ödeme kampanyaları sayfası</b><div class="oz-ozet"><span>🆕 ' + y.ozet.yeni + ' yeni</span><span>✏️ ' + y.ozet.guncelle + ' güncellenecek</span><span>＝ ' + y.ozet.ayni + ' aynı</span><span>⛔ ' + y.ozet.hata + ' hatalı</span><span>📁 ' + y.eksik.length + ' dosyada yok</span></div>'
     + '<div class="pa-kaydir"><table class="pa-tab" style="width:100%;font-size:.76rem"><thead><tr><th>Satır</th><th>Durum</th><th>Grup · Ürün</th><th>Tarih</th><th>Tutar / oran</th></tr></thead><tbody>'
-    + kisa.map(x => '<tr class="oz-on-' + x.durum + '"><td>' + x.satir + '</td><td>' + adlar[x.durum] + (x.mesaj ? '<br><small>' + esc(x.mesaj) + '</small>' : '') + '</td><td><small>' + esc(x.e.grup) + '</small><br>' + esc(x.e.kod) + '</td><td><small>' + esc(x.e.bas) + '<br>' + esc(x.e.bit || '') + '</small></td><td>' + (x.e.tur === 'kredi' ? '%' + esc(String(x.e.oran).replace('.', ',')) : TL(x.e.tutar)) + '</td></tr>').join('')
+    + kisa.map(x => '<tr class="oz-on-' + x.durum + '"><td>' + x.satir + '</td><td>' + adlar[x.durum] + (x.mesaj ? '<br><small>' + esc(x.mesaj) + '</small>' : '') + '</td><td><small>' + esc(x.e.grup) + '</small><br>' + esc(x.e.kod) + '</td><td><small>' + esc(x.e.bas) + '<br>' + esc(x.e.bit || '') + '</small></td><td>' + (x.e.tur === 'kredi' ? '%' + esc(String(x.e.oran).replace('.', ',')) : (Number(x.e.yuzde) > 0 ? 'fiyatın %' + esc(String(x.e.yuzde).replace('.', ',')) : TL(x.e.tutar))) + '</td></tr>').join('')
     + (gor.length > kisa.length ? '<tr><td colspan="5"><small>… ve ' + (gor.length - kisa.length) + ' satır daha (hepsi uygulanır)</small></td></tr>' : '') + '</tbody></table></div></div>';
 }
 function topluListe(gk) {   // V14.0: 'p' prim · 'f' kâr feragati (Aygun/firma) · 'm' marka
@@ -1894,7 +1894,7 @@ function ayarTemizle(T) {
   o.aksesuarIlkSonrasi = { aktif: !!(T.aksesuarIlkSonrasi && T.aksesuarIlkSonrasi.aktif) };
   o.parcaliKart = Number(T.parcaliKart) ? 1 : 0;
   o.firsatPuan = Math.max(0, Number(T.firsatPuan) || 0);
-  o.odemeKamp = (T.odemeKamp || []).filter(e => String(e.kod || '').trim() && Array.isArray(e.kos) && e.kos.length).map(e => ({ grup: String(e.grup || ''), kos: e.kos.map(c => ({ kart: String(c.kart), taksit: Number(c.taksit), ...(Array.isArray(c.taksitler) && c.taksitler.length ? { taksitler: c.taksitler.map(Number) } : {}), erteleme: Number(c.erteleme) || 0, pct: Number(c.pct) || 0 })), kod: String(e.kod).trim(), tur: e.tur === 'kredi' ? 'kredi' : 'indirim', tutar: sayi(e.tutar), oran: Number(e.oran) || 0, bas: e.bas || '', bit: e.bit || '', ad: String(e.ad || '').trim(), aktif: e.aktif !== false, ...(e.arsiv === true ? { arsiv: true } : {}) }));
+  o.odemeKamp = (T.odemeKamp || []).filter(e => String(e.kod || '').trim() && Array.isArray(e.kos) && e.kos.length).map(e => ({ grup: String(e.grup || ''), kos: e.kos.map(c => ({ kart: String(c.kart), taksit: Number(c.taksit), ...(Array.isArray(c.taksitler) && c.taksitler.length ? { taksitler: c.taksitler.map(Number) } : {}), erteleme: Number(c.erteleme) || 0, pct: Number(c.pct) || 0 })), kod: String(e.kod).trim(), tur: e.tur === 'kredi' ? 'kredi' : 'indirim', tutar: sayi(e.tutar), oran: Number(e.oran) || 0, ...(Number(e.yuzde) > 0 ? { yuzde: Number(e.yuzde) } : {}), bas: e.bas || '', bit: e.bit || '', ad: String(e.ad || '').trim(), aktif: e.aktif !== false, ...(e.arsiv === true ? { arsiv: true } : {}) }));
   o.destekler = (T.destekler || []).filter(d => String(d.kod || '').trim() && String(d.id || '').trim()).map(d => ({ id: String(d.id).trim().toUpperCase(), ad: String(d.ad || '').trim(), tur: d.tur === 'marka' ? 'marka' : 'firma', kod: String(d.kod).trim(), tutar: sayi(d.tutar), limit: Math.max(0, Math.floor(sayi(d.limit))), bas: d.bas || '', bit: d.bit || '', aktif: d.aktif !== false, ...(d.arsiv === true ? { arsiv: true } : {}) }));
   o.ekstra = T.ekstra.filter(e => String(e.kod || '').trim()).map((e, i) => ({ id: e.id || ('e' + Date.now().toString(36) + i), kod: String(e.kod).trim(), ad: String(e.ad || '').trim(), tutar: sayi(e.tutar), bas: e.bas || '', bit: e.bit || '', aktif: e.aktif !== false, mod: e.mod === 'tekil' ? 'tekil' : 'ek', ...(e.arsiv === true ? { arsiv: true } : {}) }));
   return o;
