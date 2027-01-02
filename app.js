@@ -270,7 +270,7 @@ _auth.authStateReady().then(() => {
 // version.json'daki build alanı VE ana ekrandaki küçük sürüm rozeti.
 // Elle senkron tutmaya gerek yok — bump-version.sh script'i tek
 // komutla hepsini birden günceller (bkz. proje köküne eklenen script).
-const APP_BUILD_VERSION = 'V14.27-20270102-1415';
+const APP_BUILD_VERSION = 'V14.28-20270102-1503';
 window.APP_BUILD = APP_BUILD_VERSION;
 console.log('%cAYGÜN AVM — app.js build: ' + APP_BUILD_VERSION, 'color:#1C1C1E;font-weight:bold;');
 
@@ -2917,6 +2917,7 @@ const _anahtarOnbellek = new Map(); // sütun imzası → {urunKey,descKey,...}
 // ═══ V12.23: KAMPANYA ROZET ŞERİDİ (ürün listesi) ═══
 // Uzun kampanya metni yerine renkli rozetler: 🔒 kilitli (sarı) · ⎇ birleşen (mavi) · ❖ proje/kredi (yeşil/mor) · diğer gri. İlk 3 görünür, kalanı "+N". Rozete basınca tüm kampanyalar + liste filtresi.
 function _campRozetAyir(desc) {
+  desc = String(desc == null ? '' : desc).replace(/\s*⟦tam⟧\s*/g, ' ');   // V14.28: koşul işareti ekranda görünmesin
   // Biçim: "metin [GG.AA.YY]işaret" — işaret 🔒 ⎇ ⌗ ❖ ✦ (yalnız bunlar; sonraki kampanya adına yapışık yazılmış olabilir).
   // ✦ metin içinde ayraç olarak da geçer ("QR'sız +925 ✦EA+SFS 109.999 [..]❖"): ✦'den önceki parça tarihsiz bilgi, sonraki parça kampanyadır.
   const out = [], re = /([^\[\]]*?)\[(\d{1,2}\.\d{1,2}\.\d{2,4})\]((?:🔒|⎇|⌗|❖|✦|︎|️)*)/g;
@@ -5167,6 +5168,7 @@ function fiyatRaporuHazirla(gamlar, stoksuzDahil) {
 }
 function fiyatRaporuIndir() {
   try {
+    if (!isAdmin()) return;
     if (!_frGamlar.size) { showToast('Önce en az bir ürün gamı seçin.', 'info'); return; }
     const r = fiyatRaporuHazirla(_frGamlar, _frStoksuz);
     if (!r.urunSayisi) { showToast('Seçili gamda ürün bulunamadı.', 'info'); return; }
@@ -5178,6 +5180,7 @@ function fiyatRaporuIndir() {
 }
 function fiyatRaporuAc(ilk) {
   try {
+    if (!isAdmin()) return;   // V14.28: yalnız yönetici
     _tamSheetCss();
     if (ilk !== false) {
       const m = new Map(); allProducts.forEach(p => { const g = _frGam(p); m.set(g, (m.get(g) || 0) + 1); });
@@ -16659,6 +16662,7 @@ function showSiparisToast(count) {
 // eski sekme kendi email'iyle silme çağrısı yaparsa yeni cihazın
 // oturumunu da silmiş olur.
 async function logoutUser(silent = false) {
+  try { ['tam-sheet', 'fr-sheet', 'tam-ipucu'].forEach(id => { const e = document.getElementById(id); if (e) e.remove(); }); } catch (_e) { /* yoksay */ }   // V14.28: açık sayfalar çıkışta kapanır
   if(!silent) {
     haptic(22);
     if(!(await ayConfirm('Çıkış yapmak istediğinize emin misiniz?'))) return;
