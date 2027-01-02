@@ -1072,6 +1072,7 @@ let _tamAyar = { aktif: false, golge: false };
 export const tamAyarla = a => { _tamAyar = { aktif: !!(a && a.aktif), golge: !!(a && a.golge) }; };
 export const tamAyarGetir = () => _tamAyar;
 export const tamMi = d => !!(d && Array.isArray(d.eslikGam) && d.eslikGam.length);
+export const tamKosulKayip = d => !!(d && !tamMi(d) && /tamamlayici/.test(tamGamNorm(d.ad)));   // V14.27: koşulu silinmiş Tamamlayıcı Fırsat kaydı (V14.25 Kaydet hatasından kalan)
 // Koşul değerlendirme: kalemler [{kod, gam, liste (birim), net (birim, indirim sonrası), adet}]; ana = ana ürün kalem indeksi; kullanilan = başka telefonda sayılmış kalem indeksleri (çift sayım yok)
 export function tamDegerlendir(kalemler, ana, def, kullanilan) {
   const gamSet = new Set((def.eslikGam || []).map(tamGamNorm)), enIyi = new Map();
@@ -1140,10 +1141,11 @@ export function destekAciklamaEkle(aciklama, kod, liste, sayac, gun) {
   for (const d of liste || []) {
     if (d.tur === 'prim' || String(d.kod) !== String(kod) || gor.has(d.id + d.kod)) continue;
     if (tamMi(d) && !_tamAyar.aktif) continue;   // V14.25: özellik kapalıyken koşullu feragat sepete hiç eklenmez
+    if (tamKosulKayip(d)) continue;   // V14.27: adı "Tamamlayıcı Fırsat" olup eşlik koşulu kayıpsa (eski kayıt) koşulsuz indirim VERİLMEZ — satır sepete hiç girmez
     if (destekDurum(liste, d, sayac, gun) !== 'aktif') continue;
     gor.add(d.id + d.kod);
     const kal = destekKalan(liste, d.id, sayac), lim = destekLimit(liste, d.id);
-    ek.push(d.grup + ' ' + (d.tur === 'marka' ? '-' : '') + dsK(d.tutar) + (lim > 0 ? ' kalan ' + kal + '/' + lim : '') + (d.bit ? ' [' + dsGGAAYY(d.bit) + ']' : '') + (d.tur === 'marka' ? '⎇' : '⌗'));
+    ek.push(d.grup + (tamMi(d) ? ' ⟦tam⟧ ' : ' ') + (d.tur === 'marka' ? '-' : '') + dsK(d.tutar) + (lim > 0 ? ' kalan ' + kal + '/' + lim : '') + (d.bit ? ' [' + dsGGAAYY(d.bit) + ']' : '') + (d.tur === 'marka' ? '⎇' : '⌗'));
   }
   if (!ek.length) return aciklama;
   const a = String(aciklama || '').trim();
